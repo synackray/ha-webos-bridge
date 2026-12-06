@@ -10,9 +10,9 @@ jobs:
   pytest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # End-to-end tests run a real Home Assistant against the real TV service.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: synackray/webos-hassbridge
           path: webos-hassbridge
