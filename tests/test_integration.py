@@ -1,0 +1,372 @@
+"""End-to-end tests: real HA core + real Go bridge binary + fake luna-send."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import ssl
+
+import aiohttp
+import pytest
+
+from homeassistant import config_entries
+from homeassistant.const import CONF_HOST, CONF_PORT, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.webos_bridge.button import _magic_packet
+from custom_components.webos_bridge.const import DOMAIN
+from custom_components.webos_bridge.security import (
+    build_ssl_context,
+    generate_client_identity,
+    normalize_code,
+    pair_macs,
+)
+
+pytestmark = pytest.mark.enable_socket
+
+
+async def _wait_for(hass: HomeAssistant, entity_id: str, value: str, timeout: float = 8) -> None:
+    for _ in range(int(timeout * 10)):
+        await hass.async_block_till_done()
+        st = hass.states.get(entity_id)
+        if st and st.state == value:
+            return
+        await asyncio.sleep(0.1)
+    st = hass.states.get(entity_id)
+    raise AssertionError(f"{entity_id} is {st.state if st else None!r}, expected {value!r}")
+
+
+async def _start_flow(hass: HomeAssistant, port: int) -> dict:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "127.0.0.1", CONF_PORT: port}
+    )
+    return result
+
+
+async def _pair(hass: HomeAssistant, bridge) -> config_entries.ConfigEntry:
+    result = await _start_flow(hass, bridge.port)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "pair", result
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": bridge.pairing_code().lower()}  # sloppy typing is fine
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY, result
+    assert result["title"] == "LG OLED77G36LA"
+    await hass.async_block_till_done()
+    return result["result"]
+
+
+def _ids(hass, entry) -> dict[str, str]:
+    return {e.unique_id.split("_", 1)[1]: e.entity_id
+            for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)}
+
+
+# --------------------------------------------------------------- pairing
+
+
+async def test_pairing_shows_code_on_tv(hass: HomeAssistant, bridge) -> None:
+    entry = await _pair(hass, bridge)
+    toasts = [c["payload"]["message"] for c in bridge.luna_calls() if c["uri"].endswith("createToast")]
+    assert "Home Assistant pairing code:" in toasts[0]
+    assert toasts[-1].startswith("Home Assistant paired")
+    clients = bridge.clients()
+    assert len(clients) == 1 and clients[0]["name"] == entry.data["client_name"]
+    assert not (bridge.run / "pairing-code").exists()   # code destroyed after use
+    assert "BEGIN CERTIFICATE" in entry.data["tv_cert"]
+    assert "token" not in json.dumps(dict(entry.data)).lower()
+
+
+async def test_wrong_code_then_lockout(hass: HomeAssistant, bridge) -> None:
+    result = await _start_flow(hass, bridge.port)
+    first_code = bridge.pairing_code()
+    bad = "0000-0000-0000-0000" if first_code != "0000-0000-0000-0000" else "1111-1111-1111-1111"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": "abc"})
+    assert result["errors"] == {"code": "code_format"}           # not even sent to the TV
+    for _ in range(2):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": bad})
+        assert result["errors"] == {"base": "invalid_code"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": bad})
+    assert result["errors"] == {"base": "pairing_expired"}       # 3rd miss burns the code
+    new_code = bridge.pairing_code()
+    assert new_code != first_code                                # ...and a fresh one is shown
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": first_code})
+    assert result["errors"] == {"base": "invalid_code"}          # old code is dead
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": new_code})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert len(bridge.clients()) == 1
+
+
+async def test_unpaired_clients_rejected(hass: HomeAssistant, bridge) -> None:
+    await _pair(hass, bridge)
+    url = f"https://127.0.0.1:{bridge.port}"
+    stranger = await hass.async_add_executor_job(generate_client_identity, "intruder")
+    ctx_with_cert = await hass.async_add_executor_job(build_ssl_context, None, stranger)
+    ctx_no_cert = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx_no_cert.check_hostname, ctx_no_cert.verify_mode = False, ssl.CERT_NONE
+    async with aiohttp.ClientSession() as s:
+        for ctx in (ctx_with_cert, ctx_no_cert):
+            for method, path in (("GET", "/state"), ("POST", "/luna"), ("POST", "/exec"),
+                                 ("POST", "/reboot"), ("GET", "/events"), ("GET", "/info")):
+                async with s.request(method, url + path, ssl=ctx, json={"command": "id"}) as r:
+                    assert r.status == 401, (path, r.status)
+        # plain HTTP gets nothing but a "use HTTPS" error
+        async with s.get(f"http://127.0.0.1:{bridge.port}/state") as r:
+            assert r.status == 400
+            assert b"power" not in await r.read()
+    assert not any(c["uri"].endswith("machineReboot") for c in bridge.luna_calls())
+
+
+def _server_identity(name: str):
+    """A well-formed self-signed server certificate, like the real TV's."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    from custom_components.webos_bridge.security import ClientIdentity
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder().subject_name(n).issuer_name(n).public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=30))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(x509.KeyUsage(True, False, False, False, False, True, False, False, False), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    return ClientIdentity(
+        cert.public_bytes(serialization.Encoding.PEM).decode(),
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                          serialization.NoEncryption()).decode(),
+    )
+
+
+async def _mitm_proxy(target_port: int, recorded: list[bytes]):
+    """A TLS-terminating man in the middle with its own certificates."""
+    loop = asyncio.get_running_loop()
+    srv_id = await loop.run_in_executor(None, _server_identity, "hassbridge evil")
+    cli_id = await loop.run_in_executor(None, generate_client_identity, "evil-ha")
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    open(os.path.join(d, "c"), "w").write(srv_id.cert_pem)
+    open(os.path.join(d, "k"), "w").write(srv_id.key_pem)
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(os.path.join(d, "c"), os.path.join(d, "k"))
+    server_ctx.verify_mode = ssl.CERT_NONE
+    upstream_ctx = await loop.run_in_executor(None, build_ssl_context, None, cli_id)
+
+    async def pump(src, dst):
+        try:
+            while data := await src.read(65536):
+                recorded.append(data)
+                dst.write(data)
+                await dst.drain()
+        except (ConnectionError, ssl.SSLError):
+            pass
+        finally:
+            dst.close()
+
+    async def handle(r, w):
+        ur, uw = await asyncio.open_connection("127.0.0.1", target_port, ssl=upstream_ctx)
+        await asyncio.gather(pump(r, uw), pump(ur, w))
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0, ssl=server_ctx)
+    return server, server.sockets[0].getsockname()[1]
+
+
+async def test_man_in_the_middle_cannot_pair(hass: HomeAssistant, bridge) -> None:
+    recorded: list[bytes] = []
+    server, port = await _mitm_proxy(bridge.port, recorded)
+    async with server:
+        result = await _start_flow(hass, port)
+        assert result["step_id"] == "pair"
+        code = bridge.pairing_code()
+        # The user types the genuine code from the genuine TV...
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": code})
+        # ...but the TV sees a different certificate pair, so the proof fails.
+        assert result["errors"] == {"base": "invalid_code"}
+    assert bridge.clients() == []
+    assert not hass.config_entries.async_entries(DOMAIN)
+    # The attacker decrypted everything, yet the code never crossed the wire.
+    traffic = b"".join(recorded)
+    assert b"pair/finish" in traffic
+    for form in (code, normalize_code(code), code.replace("-", "")):
+        assert form.encode() not in traffic
+
+
+async def test_fake_tv_cannot_prove_itself(hass: HomeAssistant, bridge, monkeypatch) -> None:
+    """Something that accepts any MAC but doesn't know the code is rejected by HA."""
+    from custom_components.webos_bridge import api
+
+    async def fake_finish(self, *args, **kwargs):
+        return {"server_mac": "00" * 32}
+
+    monkeypatch.setattr(api.BridgeClient, "pair_finish", fake_finish)
+    result = await _start_flow(hass, bridge.port)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": bridge.pairing_code()}
+    )
+    assert result["errors"] == {"base": "tv_proof_failed"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_tv_identity_change_requires_repair(hass: HomeAssistant, bridge) -> None:
+    entry = await _pair(hass, bridge)
+    # simulate a reinstall: new TLS identity, paired clients wiped
+    bridge.stop()
+    for f in ("server.crt", "server.key", "clients.json"):
+        (bridge.state / f).unlink()
+    bridge.start()
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    flows = [f for f in hass.config_entries.flow.async_progress() if f["context"]["source"] == "reauth"]
+    assert len(flows) == 1
+    result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"], {})
+    assert result["step_id"] == "pair"
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"], {"code": bridge.pairing_code()}
+    )
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+
+
+async def test_cli_unpair_revokes_immediately(hass: HomeAssistant, bridge) -> None:
+    entry = await _pair(hass, bridge)
+    assert "Home Assistant" in bridge.cli("clients")
+    assert bridge.cli("unpair", "--all") == "removed 1 client(s)"
+    with pytest.raises(HomeAssistantError, match="not paired"):
+        await hass.services.async_call(
+            DOMAIN, "luna_call", {"uri": "luna://com.example.svc/x"}, blocking=True, return_response=True
+        )
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert any(f["context"]["source"] == "reauth" for f in hass.config_entries.flow.async_progress())
+
+
+async def test_luna_allowlist(hass: HomeAssistant, bridge) -> None:
+    bridge.stop()
+    bridge.write_config(lunaAllow=["luna://com.webos.service.tvpower/*"], allowShell=False)
+    bridge.start()
+    await _pair(hass, bridge)
+    with pytest.raises(HomeAssistantError, match="not in lunaAllow"):
+        await hass.services.async_call(
+            DOMAIN, "luna_call", {"uri": "luna://com.example.svc/x"}, blocking=True, return_response=True
+        )
+    resp = await hass.services.async_call(
+        DOMAIN, "luna_call", {"uri": "luna://com.webos.service.tvpower/power/turnOffScreen"},
+        blocking=True, return_response=True,
+    )
+    assert resp["response"]["returnValue"] is True
+    with pytest.raises(HomeAssistantError, match="shell access is disabled"):
+        await hass.services.async_call(
+            DOMAIN, "run_command", {"command": "id"}, blocking=True, return_response=True
+        )
+
+
+# --------------------------------------------------------- functionality
+
+
+async def test_full_lifecycle(hass: HomeAssistant, bridge) -> None:
+    entry = await _pair(hass, bridge)
+    ids = _ids(hass, entry)
+    assert set(ids) >= {
+        "power_state", "foreground_app", "soc_temperature", "memory_used", "cpu_load",
+        "storage_free", "last_boot", "online", "reboot", "wake", "screen", "toast", "keep_awake",
+    }
+    await _wait_for(hass, ids["foreground_app"], "Netflix")
+    await _wait_for(hass, ids["power_state"], "screen_off")
+    assert hass.states.get(ids["online"]).state == "on"
+    assert float(hass.states.get(ids["memory_used"]).state) > 0
+
+    resp = await hass.services.async_call(
+        DOMAIN, "luna_call", {"uri": "luna://com.example.svc/doThing", "payload": {"x": 1}},
+        blocking=True, return_response=True,
+    )
+    assert resp == {"response": {"returnValue": True, "echo": {"x": 1}}}
+    resp = await hass.services.async_call(
+        DOMAIN, "run_command", {"command": "echo hello; exit 3"}, blocking=True, return_response=True
+    )
+    assert resp["stdout"] == "hello\n" and resp["exit_code"] == 3
+
+    await hass.services.async_call(
+        "notify", "send_message",
+        {"entity_id": ids["toast"], "title": "Door", "message": "Someone is here"}, blocking=True,
+    )
+    toast = [c for c in bridge.luna_calls() if c["uri"].endswith("createToast")]
+    assert toast[-1]["payload"]["message"] == "Door: Someone is here"
+
+    await hass.services.async_call("button", "press", {"entity_id": ids["reboot"]}, blocking=True)
+    await asyncio.sleep(1)
+    assert any(c["uri"].endswith("machineReboot") for c in bridge.luna_calls())
+
+    bridge.stop()
+    await _wait_for(hass, ids["power_state"], "off", timeout=15)
+    assert hass.states.get(ids["online"]).state == "off"
+    assert hass.states.get(ids["foreground_app"]).state == STATE_UNAVAILABLE
+    bridge.start()
+    await _wait_for(hass, ids["power_state"], "screen_off", timeout=40)
+    await _wait_for(hass, ids["foreground_app"], "Netflix")
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_keep_awake_switch(hass: HomeAssistant, bridge) -> None:
+    entry = await _pair(hass, bridge)
+    sw = _ids(hass, entry)["keep_awake"]
+    await _wait_for(hass, sw, "off")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": sw}, blocking=True)
+    assert hass.states.get(sw).state == "on"
+    assert json.loads((bridge.tmp / "settings.json").read_text())["alwaysOn"] == "on"
+    await hass.services.async_call("switch", "turn_off", {"entity_id": sw}, blocking=True)
+    assert json.loads((bridge.tmp / "settings.json").read_text())["alwaysOn"] == "off"
+
+
+async def test_keep_awake_boolean_firmware(hass: HomeAssistant, bridge) -> None:
+    (bridge.tmp / "settings.json").write_text(json.dumps({"alwaysOn": False}))
+    entry = await _pair(hass, bridge)
+    sw = _ids(hass, entry)["keep_awake"]
+    await hass.services.async_call("switch", "turn_on", {"entity_id": sw}, blocking=True)
+    assert json.loads((bridge.tmp / "settings.json").read_text())["alwaysOn"] is True
+
+
+async def test_screenshot_camera(hass: HomeAssistant, bridge) -> None:
+    from homeassistant.components.camera import async_get_image
+
+    entry = await _pair(hass, bridge)
+    ent_reg = er.async_get(hass)
+    cam = _ids(hass, entry)["screen"]
+    ent_reg.async_update_entity(cam, disabled_by=None)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    image = await async_get_image(hass, cam)
+    assert image.content_type == "image/jpeg" and image.content.startswith(b"\xff\xd8")
+
+
+def test_pairing_vector_matches_tv() -> None:
+    """Same vector as security_test.go in webos-hassbridge."""
+    assert pair_macs(
+        "7k2q-m9xd-4htp-w3ra", "id123", "aa" * 32, "bb" * 32, "cc" * 16, "dd" * 16,
+        "Home Assistant 1a2b3c4d",
+    ) == (
+        "0fc3600f687c914ac97077f09be15df5e01531bd0680ad902f7ef803c4bb9e27",
+        "59adb94b0760588733e4fc13eeb0e3280c56fe3f9291d6613b5f6804b0cbe30d",
+    )
+
+
+def test_magic_packet() -> None:
+    pkt = _magic_packet("aa:bb:cc:dd:ee:ff")
+    assert len(pkt) == 102 and pkt[:6] == b"\xff" * 6
+
+

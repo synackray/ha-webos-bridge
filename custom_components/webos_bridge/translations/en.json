@@ -1,0 +1,168 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to the TV",
+        "description": "Enter the TV's address. The TV will show a one-time pairing code.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the TV."
+        }
+      },
+      "pair": {
+        "title": "Enter the pairing code",
+        "description": "The TV at {host} is showing a 16-character pairing code{displayed}. Type it here. If the screen is off, run `/home/root/hassbridge/hassbridge pair-code` on the TV over SSH.\n\nThe code is never sent over the network; it proves to both sides that they're talking to each other.\n\nTV certificate: `{fingerprint}…`\nThis Home Assistant pairs as **{client_name}**.",
+        "data": {
+          "code": "Pairing code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Pair again",
+        "description": "Home Assistant is no longer paired with the TV at {host} (the TV was unpaired, reinstalled, or its certificate changed). Submit to show a new pairing code on the TV."
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the bridge. Is the TV on and the bridge running?",
+      "rate_limited": "A pairing was started moments ago. Wait 15 seconds and try again.",
+      "invalid_code": "That code is wrong. After 3 wrong codes the TV cancels the pairing.",
+      "pairing_expired": "The code expired or there were too many wrong attempts. A new code is now on the TV.",
+      "code_format": "Codes are 16 characters (letters and digits), e.g. 7K2Q-M9XD-4HTP-W3RA.",
+      "tv_proof_failed": "The device at this address could not prove it is the TV that showed the code. Pairing was stopped. Check the address and your network."
+    },
+    "abort": {
+      "already_configured": "This TV is already configured.",
+      "reauth_successful": "Paired again.",
+      "wrong_device": "That address answered as a different TV."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Polling interval"
+        },
+        "data_description": {
+          "scan_interval": "How often to refresh system stats. Power and app changes are pushed instantly regardless."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Bridge online"
+      }
+    },
+    "button": {
+      "reboot": {
+        "name": "Reboot"
+      },
+      "wake": {
+        "name": "Wake"
+      }
+    },
+    "camera": {
+      "screen": {
+        "name": "Screen"
+      }
+    },
+    "notify": {
+      "toast": {
+        "name": "Toast"
+      }
+    },
+    "sensor": {
+      "power_state": {
+        "name": "Power state",
+        "state": {
+          "on": "On",
+          "screen_off": "Screen off",
+          "screen_saver": "Screen saver",
+          "standby": "Standby",
+          "off": "Off",
+          "other": "Other"
+        }
+      },
+      "foreground_app": {
+        "name": "Foreground app"
+      },
+      "soc_temperature": {
+        "name": "SoC temperature"
+      },
+      "memory_used": {
+        "name": "Memory used"
+      },
+      "cpu_load": {
+        "name": "CPU load (1 min)"
+      },
+      "storage_free": {
+        "name": "Storage free"
+      },
+      "last_boot": {
+        "name": "Last boot"
+      }
+    },
+    "switch": {
+      "keep_awake": {
+        "name": "Stay awake when off"
+      }
+    }
+  },
+  "exceptions": {
+    "entry_not_found": {
+      "message": "No loaded webOS Bridge entry with id {entry_id}."
+    },
+    "entry_required": {
+      "message": "More than one TV is configured (or none is loaded); pass config_entry_id."
+    }
+  },
+  "services": {
+    "luna_call": {
+      "name": "Luna call",
+      "description": "Run a luna-send call on the TV as root and return its response.",
+      "fields": {
+        "config_entry_id": {
+          "name": "TV",
+          "description": "Which TV. Optional when only one is configured."
+        },
+        "uri": {
+          "name": "URI",
+          "description": "luna:// URI of the service method."
+        },
+        "payload": {
+          "name": "Payload",
+          "description": "JSON parameters for the call."
+        },
+        "app_id": {
+          "name": "Caller app ID",
+          "description": "Passed to luna-send -a. Some services (e.g. notifications) require it."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "Seconds to wait for a response."
+        }
+      }
+    },
+    "run_command": {
+      "name": "Run shell command",
+      "description": "Run a shell command on the TV as root. Must be enabled on the TV (allowShell in config.json).",
+      "fields": {
+        "config_entry_id": {
+          "name": "TV",
+          "description": "Which TV. Optional when only one is configured."
+        },
+        "command": {
+          "name": "Command",
+          "description": "Passed to /bin/sh -c."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "Seconds before the command is killed."
+        }
+      }
+    }
+  }
+}

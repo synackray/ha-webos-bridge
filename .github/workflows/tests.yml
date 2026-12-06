@@ -1,0 +1,30 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # End-to-end tests run a real Home Assistant against the real TV service.
+      - uses: actions/checkout@v4
+        with:
+          repository: synackray/webos-hassbridge
+          path: webos-hassbridge
+          token: ${{ secrets.WEBOS_HASSBRIDGE_TOKEN || github.token }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: webos-hassbridge/go.mod
+      - run: make -C webos-hassbridge build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libturbojpeg0
+      - run: pip install -r requirements_test.txt
+      - run: pytest -q
+        env:
+          HASSBRIDGE_TEST_BINARY: ${{ github.workspace }}/webos-hassbridge/dist/bin/hassbridge-linux-amd64

@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# Fake luna-send for tests: answers the calls hassbridge makes.
+import json, sys, time, os
+args = sys.argv[1:]
+interactive = '-i' in args
+app = None
+if '-a' in args: app = args[args.index('-a')+1]
+uri, payload = args[-2], json.loads(args[-1])
+log = os.environ.get('FAKE_LUNA_LOG')
+if log:
+    open(log,'a').write(json.dumps({'uri':uri,'payload':payload,'app':app})+'\n')
+def out(o): print(json.dumps(o), flush=True)
+if uri.endswith('getPowerState'):
+    out({'returnValue':True,'state':'Active','processing':None})
+    time.sleep(1.5); out({'returnValue':True,'state':'Screen Off'})
+    time.sleep(3600)
+elif uri == 'luna://com.webos.applicationManager/getForegroundAppInfo':
+    out({'returnValue':False,'errorText':'Unknown method'})   # force fallback uri
+elif uri.endswith('getForegroundAppInfo'):
+    out({'returnValue':True,'appId':'netflix'})
+    time.sleep(3600)
+elif uri.endswith('listApps'):
+    out({'returnValue':True,'apps':[{'id':'netflix','title':'Netflix'},{'id':'youtube.leanback.v4','title':'YouTube'}]})
+elif uri.endswith('getSystemInfo'):
+    out({'returnValue':True,'modelName':'OLED77G36LA','firmwareVersion':'33.21.65','sdkVersion':'8.2.0','boardType':'K8LP'})
+elif uri.endswith('executeOneShot'):
+    if 'service.capture' in uri:
+        out({'returnValue':False,'errorText':'not here'})
+    else:
+        open(payload['path'],'wb').write(b'\xff\xd8\xff\xe0FAKEJPEG\xff\xd9'); out({'returnValue':True})
+elif uri.endswith('createToast'):
+    out({'returnValue': payload.get('sourceId')==app, 'toastId':'t1'} if payload.get('sourceId')==app else {'returnValue':False,'errorText':'sourceId mismatch'})
+elif uri.endswith('getSystemSettings'):
+    st = os.environ.get('FAKE_SETTINGS')
+    cur = json.load(open(st)) if st and os.path.exists(st) else {'alwaysOn': 'off'}
+    out({'returnValue':True,'category':payload.get('category'),'settings':{k:cur[k] for k in payload.get('keys',[]) if k in cur}})
+elif uri.endswith('setSystemSettings'):
+    st = os.environ.get('FAKE_SETTINGS')
+    cur = json.load(open(st)) if st and os.path.exists(st) else {'alwaysOn': 'off'}
+    cur.update(payload.get('settings',{})); json.dump(cur, open(st,'w'))
+    out({'returnValue':True})
+elif uri.endswith('machineReboot'):
+    out({'returnValue':True})
+else:
+    out({'returnValue':True,'echo':payload})

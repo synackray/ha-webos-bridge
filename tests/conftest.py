@@ -1,0 +1,105 @@
+"""Fixtures: run the real Go hassbridge binary against a fake luna-send."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import time
+import urllib.request
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+FAKE = ROOT / "tests" / "fake_tv"
+# The bridge binary under test. Default: a sibling checkout of webos-hassbridge
+# built with `make build`. CI sets HASSBRIDGE_TEST_BINARY.
+BINARY = Path(
+    os.environ.get("HASSBRIDGE_TEST_BINARY")
+    or ROOT.parent / "webos-hassbridge" / "dist" / "bin" / "hassbridge-linux-amd64"
+)
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Bridge:
+    def __init__(self, tmp: Path) -> None:
+        self.port = _free_port()
+        self.tmp = tmp
+        self.state = tmp / "state"
+        self.run = tmp / "run"
+        self.state.mkdir()
+        self.luna_log = tmp / "luna.log"
+        self.write_config()
+        self.proc: subprocess.Popen | None = None
+
+    def write_config(self, **overrides) -> None:
+        cfg = {"port": self.port, "bind": "127.0.0.1", "allowShell": True,
+               "storagePath": "/", "lunaAllow": ["*"]}
+        cfg.update(overrides)
+        (self.state / "config.json").write_text(json.dumps(cfg))
+
+    def env(self) -> dict:
+        return dict(os.environ, HASSBRIDGE_DIR=str(self.state), HASSBRIDGE_RUN=str(self.run),
+                    LUNA_SEND=str(FAKE / "luna-send"), FAKE_LUNA_LOG=str(self.luna_log),
+                    FAKE_SETTINGS=str(self.tmp / "settings.json"))
+
+    def start(self) -> None:
+        self.proc = subprocess.Popen(
+            [str(BINARY), "serve"], env=self.env(),
+            stdout=open(self.tmp / "bridge.log", "a"), stderr=subprocess.STDOUT,
+        )
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"https://127.0.0.1:{self.port}/health", timeout=0.5, context=ctx)
+                return
+            except OSError:
+                time.sleep(0.1)
+        raise RuntimeError("bridge did not start:\n" + (self.tmp / "bridge.log").read_text())
+
+    def stop(self) -> None:
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+            self.proc = None
+
+    def cli(self, *args: str) -> str:
+        return subprocess.run([str(BINARY), *args], env=self.env(), capture_output=True,
+                              text=True, check=False).stdout.strip()
+
+    def pairing_code(self) -> str:
+        return (self.run / "pairing-code").read_text().strip()
+
+    def clients(self) -> list[dict]:
+        p = self.state / "clients.json"
+        return json.loads(p.read_text()) if p.exists() else []
+
+    def luna_calls(self) -> list[dict]:
+        if not self.luna_log.exists():
+            return []
+        return [json.loads(l) for l in self.luna_log.read_text().splitlines() if l]
+
+
+@pytest.fixture
+def bridge(socket_enabled, tmp_path):
+    if not BINARY.exists():
+        pytest.skip(f"bridge binary not found at {BINARY}: build webos-hassbridge or set HASSBRIDGE_TEST_BINARY")
+    b = Bridge(tmp_path)
+    b.start()
+    yield b
+    b.stop()

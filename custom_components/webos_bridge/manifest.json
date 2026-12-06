@@ -1,0 +1,14 @@
+{
+  "domain": "webos_bridge",
+  "name": "webOS Bridge (rooted LG TV)",
+  "codeowners": [
+    "@synackray"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/synackray/ha-webos-bridge",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/synackray/ha-webos-bridge/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

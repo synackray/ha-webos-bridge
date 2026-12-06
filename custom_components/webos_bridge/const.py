@@ -1,0 +1,44 @@
+"""Constants for the webOS Bridge integration."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Final
+
+DOMAIN: Final = "webos_bridge"
+
+DEFAULT_PORT: Final = 9877
+DEFAULT_SCAN_INTERVAL: Final = 15  # seconds
+
+CONF_MAC: Final = "mac"
+CONF_TV_CERT: Final = "tv_cert"
+CONF_CLIENT_CERT: Final = "client_cert"
+CONF_CLIENT_KEY: Final = "client_key"
+CONF_CLIENT_NAME: Final = "client_name"
+CONF_MODEL: Final = "model"
+CONF_DEVICE_ID: Final = "device_id"
+CONF_SCAN_INTERVAL: Final = "scan_interval"
+
+SSE_READ_TIMEOUT: Final = 45  # bridge pings every 15 s; silence for 45 s means the TV went away
+SSE_MAX_BACKOFF: Final = timedelta(seconds=60)
+
+# Raw webOS power states -> normalised sensor states
+POWER_STATE_MAP: Final = {
+    "active": "on",
+    "screen off": "screen_off",
+    "screen saver": "screen_saver",
+    "active standby": "standby",
+    "suspend": "standby",
+    "power off": "off",
+}
+POWER_STATES: Final = ["on", "screen_off", "screen_saver", "standby", "off", "other"]
+
+ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"
+ATTR_URI: Final = "uri"
+ATTR_PAYLOAD: Final = "payload"
+ATTR_APP_ID: Final = "app_id"
+ATTR_TIMEOUT: Final = "timeout"
+ATTR_COMMAND: Final = "command"
+
+SERVICE_LUNA_CALL: Final = "luna_call"
+SERVICE_RUN_COMMAND: Final = "run_command"

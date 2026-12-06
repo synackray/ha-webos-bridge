@@ -1,0 +1,56 @@
+{
+  "entity": {
+    "sensor": {
+      "power_state": {
+        "default": "mdi:television",
+        "state": {
+          "off": "mdi:television-off",
+          "standby": "mdi:power-sleep",
+          "screen_off": "mdi:television-classic-off"
+        }
+      },
+      "foreground_app": {
+        "default": "mdi:apps"
+      },
+      "memory_used": {
+        "default": "mdi:memory"
+      },
+      "cpu_load": {
+        "default": "mdi:chip"
+      },
+      "storage_free": {
+        "default": "mdi:harddisk"
+      },
+      "last_boot": {
+        "default": "mdi:restart"
+      }
+    },
+    "button": {
+      "wake": {
+        "default": "mdi:power"
+      }
+    },
+    "camera": {
+      "screen": {
+        "default": "mdi:monitor-screenshot"
+      }
+    },
+    "switch": {
+      "keep_awake": {
+        "default": "mdi:power-sleep",
+        "state": {
+          "on": "mdi:lan-connect",
+          "off": "mdi:power-sleep"
+        }
+      }
+    }
+  },
+  "services": {
+    "luna_call": {
+      "service": "mdi:console-network"
+    },
+    "run_command": {
+      "service": "mdi:console"
+    }
+  }
+}

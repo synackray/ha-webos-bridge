@@ -1,0 +1,46 @@
+luna_call:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: webos_bridge
+    uri:
+      required: true
+      example: "luna://com.webos.service.tvpower/power/turnOffScreen"
+      selector:
+        text:
+    payload:
+      example: '{"standbyMode": "active"}'
+      selector:
+        object:
+    app_id:
+      example: "webosbrew"
+      selector:
+        text:
+    timeout:
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: s
+
+run_command:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: webos_bridge
+    command:
+      required: true
+      example: "uptime"
+      selector:
+        text:
+          multiline: true
+    timeout:
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 300
+          unit_of_measurement: s
