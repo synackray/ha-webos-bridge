@@ -44,3 +44,26 @@ run_command:
           min: 1
           max: 300
           unit_of_measurement: s
+
+launch_app:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: webos_bridge
+    app:
+      required: true
+      example: "Moonfin"
+      selector:
+        text:
+    wake:
+      default: true
+      selector:
+        boolean:
+    timeout:
+      default: 60
+      selector:
+        number:
+          min: 10
+          max: 180
+          unit_of_measurement: s

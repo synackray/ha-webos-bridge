@@ -29,15 +29,18 @@ from .const import (
     CONF_CLIENT_CERT,
     CONF_CLIENT_KEY,
     CONF_TV_CERT,
+    ATTR_APP,
     ATTR_APP_ID,
     ATTR_COMMAND,
     ATTR_CONFIG_ENTRY_ID,
     ATTR_PAYLOAD,
     ATTR_TIMEOUT,
     ATTR_URI,
+    ATTR_WAKE,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    SERVICE_LAUNCH_APP,
     SERVICE_LUNA_CALL,
     SERVICE_RUN_COMMAND,
 )
@@ -51,6 +54,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.CAMERA,
     Platform.NOTIFY,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
@@ -64,6 +68,15 @@ LUNA_CALL_SCHEMA = vol.Schema(
         vol.Optional(ATTR_PAYLOAD, default={}): dict,
         vol.Optional(ATTR_APP_ID): cv.string,
         vol.Optional(ATTR_TIMEOUT, default=15): vol.All(vol.Coerce(int), vol.Range(min=1, max=120)),
+    }
+)
+
+LAUNCH_APP_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_APP): cv.string,
+        vol.Optional(ATTR_WAKE, default=True): cv.boolean,
+        vol.Optional(ATTR_TIMEOUT, default=60): vol.All(vol.Coerce(int), vol.Range(min=10, max=180)),
     }
 )
 
@@ -124,6 +137,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         except BridgeError as err:
             raise HomeAssistantError(f"command failed: {err}") from err
 
+    async def _launch_app(call: ServiceCall) -> ServiceResponse:
+        entry = _resolve_entry(hass, call)
+        return await entry.runtime_data.coordinator.async_launch(
+            call.data[ATTR_APP], wake=call.data[ATTR_WAKE], timeout=call.data[ATTR_TIMEOUT]
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_LAUNCH_APP,
+        _launch_app,
+        schema=LAUNCH_APP_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_LUNA_CALL,

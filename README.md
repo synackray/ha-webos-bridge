@@ -2,7 +2,7 @@
 
 A Home Assistant integration for **rooted** LG webOS TVs. It talks to the [webos-hassbridge](https://github.com/synackray/webos-hassbridge) service running on the TV, using mutual TLS 1.3 and one-time code pairing. There's no MQTT, no broker and no shared token.
 
-It complements HA's built-in **LG webOS TV** integration and doesn't replace it. Keep that one for the `media_player` (volume, inputs, launching apps). This one adds what only root can see and do.
+It complements HA's built-in **LG webOS TV** integration and doesn't replace it. Keep that one for the `media_player` (volume, inputs). This one adds what only root can see and do, including waking the TV straight into an app.
 
 Built for an LG OLED77G36LA (G3, webOS 23).
 
@@ -20,7 +20,8 @@ Built for an LG OLED77G36LA (G3, webOS 23).
 | `binary_sensor.…_bridge_online` | Is the bridge answering. |
 | `switch.…_stay_awake_when_off` | LG's *Always Ready*: keeps the TV reachable while "off" (see below). |
 | `button.…_reboot` | Reboots the TV. |
-| `button.…_wake` | Wake-on-LAN to the TV's Ethernet and Wi-Fi MACs. |
+| `select.…_app` | The foreground app; choose one to open it, turning the TV on first if needed. Stays usable while the TV is off. |
+| `button.…_wake` | *Turn on*: wakes the screen from standby, or sends Wake-on-LAN when the TV is fully off. |
 | `camera.…_screen` | Screenshot. **Disabled by default.** DRM video captures as black. |
 | `notify.…_toast` | Use with `notify.send_message` to pop a toast on the TV. |
 
@@ -36,6 +37,23 @@ data:
   uri: luna://com.webos.service.tvpower/power/turnOffScreen
   payload: {}
 response_variable: result
+```
+
+**`webos_bridge.launch_app`** opens an app by its title or app ID, turning the TV on first. From standby (*Stay awake when off*) the bridge wakes the screen and opens the app as soon as the TV reports it's on. From full suspend it sends Wake-on-LAN and waits for the bridge (up to `timeout`, default 60 s).
+
+```yaml
+action: webos_bridge.launch_app
+data:
+  app: Moonfin
+```
+
+A scene can do the same by setting the App select:
+
+```yaml
+scene:
+  - name: Movie night
+    entities:
+      select.lg_oled77g36la_app: Moonfin
 ```
 
 **`webos_bridge.run_command`** runs a shell command as root and returns `stdout`, `stderr` and `exit_code`. It's off unless `allowShell` is enabled on the TV.

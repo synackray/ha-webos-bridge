@@ -285,6 +285,7 @@ async def test_full_lifecycle(hass: HomeAssistant, bridge) -> None:
     assert set(ids) >= {
         "power_state", "foreground_app", "soc_temperature", "memory_used", "cpu_load",
         "storage_free", "last_boot", "online", "reboot", "wake", "screen", "toast", "keep_awake",
+        "app",
     }
     await _wait_for(hass, ids["foreground_app"], "Netflix")
     await _wait_for(hass, ids["power_state"], "screen_off")
@@ -352,6 +353,102 @@ async def test_screenshot_camera(hass: HomeAssistant, bridge) -> None:
     await hass.async_block_till_done()
     image = await async_get_image(hass, cam)
     assert image.content_type == "image/jpeg" and image.content.startswith(b"\xff\xd8")
+
+
+# ------------------------------------------------------------ app launching
+
+
+async def _paired_with_power(hass: HomeAssistant, bridge, state: str):
+    bridge.stop()
+    bridge.set_power(state)
+    bridge.start()
+    entry = await _pair(hass, bridge)
+    await asyncio.sleep(0.5)
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+    return entry
+
+
+def _launches(bridge) -> list[str]:
+    return [c["payload"]["id"] for c in bridge.luna_calls() if c["uri"].endswith("/launch")]
+
+
+async def test_app_select(hass: HomeAssistant, bridge) -> None:
+    entry = await _paired_with_power(hass, bridge, "Active")
+    sel = _ids(hass, entry)["app"]
+    st = hass.states.get(sel)
+    assert st.attributes["options"] == ["Moonfin", "Netflix", "YouTube"]  # hidden apps left out
+    await _wait_for(hass, sel, "Netflix")                                  # the foreground app
+    await hass.services.async_call("select", "select_option",
+                                   {"entity_id": sel, "option": "Moonfin"}, blocking=True)
+    assert _launches(bridge) == ["org.moonfin.webos"]
+    assert not any(c["uri"].endswith("powerOn") for c in bridge.luna_calls())  # already on
+
+
+async def test_launch_wakes_from_active_standby(hass: HomeAssistant, bridge) -> None:
+    entry = await _paired_with_power(hass, bridge, "Active Standby")
+    ids = _ids(hass, entry)
+    await _wait_for(hass, ids["power_state"], "standby")
+    resp = await hass.services.async_call(
+        DOMAIN, "launch_app", {"app": "moonfin"}, blocking=True, return_response=True
+    )
+    assert resp == {"app_id": "org.moonfin.webos", "woke": True}
+    uris = [c["uri"] for c in bridge.luna_calls()]
+    assert uris.index("luna://com.webos.service.tvpower/power/powerOn") < uris.index(
+        "luna://com.webos.applicationManager/launch")
+    assert bridge.power() == "Active"
+    await _wait_for(hass, ids["power_state"], "on")
+
+
+async def test_launch_wakes_from_full_suspend(hass: HomeAssistant, bridge, monkeypatch) -> None:
+    from custom_components.webos_bridge import coordinator as coord
+
+    entry = await _paired_with_power(hass, bridge, "Active")
+    ids = _ids(hass, entry)
+    bridge.stop()                                            # TV suspended: bridge unreachable
+    await _wait_for(hass, ids["power_state"], "off", timeout=15)
+    assert hass.states.get(ids["app"]).state != STATE_UNAVAILABLE  # still usable while off
+
+    sent: list[list[str]] = []
+
+    def fake_wol(macs):
+        sent.append(macs)
+        if len(sent) == 1:
+            bridge.start()                                   # the TV boots up after the packet
+
+    monkeypatch.setattr(coord, "send_wol", fake_wol)
+    await hass.services.async_call("select", "select_option",
+                                   {"entity_id": ids["app"], "option": "YouTube"}, blocking=True)
+    assert sent and sent[0]                                  # Wake-on-LAN went to the TV's MACs
+    assert _launches(bridge) == ["youtube.leanback.v4"]
+
+
+async def test_launch_unknown_app(hass: HomeAssistant, bridge) -> None:
+    from homeassistant.exceptions import ServiceValidationError
+
+    await _paired_with_power(hass, bridge, "Active")
+    with pytest.raises(ServiceValidationError, match="Not An App"):
+        await hass.services.async_call(DOMAIN, "launch_app", {"app": "Not An App"}, blocking=True)
+    resp = await hass.services.async_call(                  # unlisted ids are passed through
+        DOMAIN, "launch_app", {"app": "netflix", "wake": False}, blocking=True, return_response=True
+    )
+    assert resp["app_id"] == "netflix"
+
+
+async def test_turn_on_button(hass: HomeAssistant, bridge, monkeypatch) -> None:
+    from custom_components.webos_bridge import button
+
+    entry = await _paired_with_power(hass, bridge, "Active Standby")
+    btn = _ids(hass, entry)["wake"]
+    await hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
+    assert bridge.power() == "Active"                        # woken by the bridge, no WOL needed
+    sent = []
+    monkeypatch.setattr(button, "send_wol", lambda macs: sent.append(macs))
+    bridge.stop()
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+    await hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
+    assert len(sent) == 1                                    # fully off: Wake-on-LAN
 
 
 def test_pairing_vector_matches_tv() -> None:

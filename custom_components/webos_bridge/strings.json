@@ -61,7 +61,7 @@
         "name": "Reboot"
       },
       "wake": {
-        "name": "Wake"
+        "name": "Turn on"
       }
     },
     "camera": {
@@ -109,6 +109,11 @@
       "keep_awake": {
         "name": "Stay awake when off"
       }
+    },
+    "select": {
+      "app": {
+        "name": "App"
+      }
     }
   },
   "exceptions": {
@@ -117,6 +122,12 @@
     },
     "entry_required": {
       "message": "More than one TV is configured (or none is loaded); pass config_entry_id."
+    },
+    "unknown_app": {
+      "message": "No app called \"{app}\" is installed on the TV. Use its title as shown on the TV, or its app id."
+    },
+    "ambiguous_app": {
+      "message": "More than one app is called \"{app}\" ({ids}); use the app id instead."
     }
   },
   "services": {
@@ -161,6 +172,28 @@
         "timeout": {
           "name": "Timeout",
           "description": "Seconds before the command is killed."
+        }
+      }
+    },
+    "launch_app": {
+      "name": "Launch app",
+      "description": "Open an app on the TV, turning the TV on first if needed.",
+      "fields": {
+        "config_entry_id": {
+          "name": "TV",
+          "description": "Which TV. Optional when only one is configured."
+        },
+        "app": {
+          "name": "App",
+          "description": "App title as shown on the TV (e.g. Moonfin) or its app id (e.g. org.moonfin.webos)."
+        },
+        "wake": {
+          "name": "Turn on",
+          "description": "Turn the TV on first if it is off or in standby."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "How long to wait for the TV to come on from full standby (Wake-on-LAN)."
         }
       }
     }

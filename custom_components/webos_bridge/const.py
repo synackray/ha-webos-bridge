@@ -42,3 +42,7 @@ ATTR_COMMAND: Final = "command"
 
 SERVICE_LUNA_CALL: Final = "luna_call"
 SERVICE_RUN_COMMAND: Final = "run_command"
+SERVICE_LAUNCH_APP: Final = "launch_app"
+
+ATTR_APP: Final = "app"
+ATTR_WAKE: Final = "wake"

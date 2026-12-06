@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import socket
-
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
@@ -13,6 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .api import BridgeError
 from .coordinator import BridgeConfigEntry
 from .entity import BridgeEntity
+from .wol import magic_packet as _magic_packet, send_wol, tv_macs  # noqa: F401
 
 
 async def async_setup_entry(
@@ -42,33 +41,27 @@ class RebootButton(BridgeEntity, ButtonEntity):
             raise HomeAssistantError(f"reboot failed: {err}") from err
 
 
-def _magic_packet(mac: str) -> bytes:
-    hexmac = mac.replace(":", "").replace("-", "")
-    if len(hexmac) != 12:
-        raise ValueError(f"invalid MAC {mac}")
-    return bytes.fromhex("ff" * 6 + hexmac * 16)
-
-
-def _send_wol(macs: list[str]) -> None:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        for mac in macs:
-            packet = _magic_packet(mac)
-            for port in (9, 7):
-                sock.sendto(packet, ("255.255.255.255", port))
-
-
 class WakeButton(BridgeEntity, ButtonEntity):
-    """Sends Wake-on-LAN. Needs 'Turn on via Wi-Fi/LAN' enabled on the TV."""
+    """Turns the TV on.
+
+    From Active Standby ("Stay awake when off") the bridge wakes the screen
+    directly; from full suspend it sends Wake-on-LAN, which needs
+    "Turn on via Wi-Fi/LAN" enabled on the TV.
+    """
 
     _attr_translation_key = "wake"
     _available_when_off = True
 
     def __init__(self, entry: BridgeConfigEntry) -> None:
         super().__init__(entry, "wake")
-        macs = entry.runtime_data.info.get("mac") or {}
-        # Send to both interfaces: whichever the TV is listening on will wake it.
-        self._macs = [m for m in {macs.get("ethernet"), macs.get("wifi"), macs.get("active")} if m]
+        self._macs = tv_macs(entry.runtime_data.info)
 
     async def async_press(self) -> None:
-        await self.hass.async_add_executor_job(_send_wol, self._macs)
+        if self.tv_online:
+            try:
+                await self.coordinator.client.power_on()
+            except BridgeError as err:
+                raise HomeAssistantError(f"could not wake the TV: {err}") from err
+            await self.coordinator.async_request_refresh()
+            return
+        await self.hass.async_add_executor_job(send_wol, self._macs)

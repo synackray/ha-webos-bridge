@@ -43,6 +43,11 @@
           "off": "mdi:power-sleep"
         }
       }
+    },
+    "select": {
+      "app": {
+        "default": "mdi:apps-box"
+      }
     }
   },
   "services": {
@@ -51,6 +56,9 @@
     },
     "run_command": {
       "service": "mdi:console"
+    },
+    "launch_app": {
+      "service": "mdi:application-import"
     }
   }
 }

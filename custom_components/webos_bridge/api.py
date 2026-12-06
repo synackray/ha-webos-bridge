@@ -76,7 +76,9 @@ class BridgeClient:
                 try:
                     data = await resp.json(content_type=None)
                 except (json.JSONDecodeError, aiohttp.ContentTypeError) as err:
-                    raise BridgeError(f"invalid response from bridge ({resp.status})") from err
+                    bad = BridgeError(f"invalid response from bridge ({resp.status})")
+                    bad.status = resp.status  # type: ignore[attr-defined]
+                    raise bad from err
                 if resp.status >= 400:
                     err = BridgeError(data.get("error") or f"HTTP {resp.status}")
                     err.status = resp.status  # type: ignore[attr-defined]
@@ -134,6 +136,17 @@ class BridgeClient:
 
     async def set_keep_awake(self, enabled: bool) -> dict[str, Any]:
         return await self._request("POST", "/keep-awake", json_body={"enabled": enabled})
+
+    async def get_apps(self) -> list[dict[str, str]]:
+        return (await self._request("GET", "/apps"))["apps"]
+
+    async def power_on(self) -> dict[str, Any]:
+        return await self._request("POST", "/power-on", timeout=30)
+
+    async def launch(self, app_id: str, wake: bool = True) -> dict[str, Any]:
+        return await self._request(
+            "POST", "/launch", json_body={"app_id": app_id, "wake": wake}, timeout=35
+        )
 
     async def reboot(self) -> None:
         await self._request("POST", "/reboot")

@@ -10,11 +10,18 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import BridgeAuthError, BridgeClient, BridgeConnectionError, BridgeError
 from .const import DOMAIN, SSE_MAX_BACKOFF
+from .wol import send_wol, tv_macs
+
+APPS_REFRESH = timedelta(minutes=30)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +64,9 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.client = client
         self._was_online: bool | None = None
+        self.apps: list[dict[str, str]] = []
+        self._apps_fetched: float = 0.0
+        self._apps_unsupported = False
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
@@ -70,8 +80,94 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return {"online": False}
         if self._was_online is False:
             _LOGGER.info("TV at %s is reachable again", self.client.host)
+        came_online = self._was_online is not True
         self._was_online = True
+        if came_online or self.hass.loop.time() - self._apps_fetched > APPS_REFRESH.total_seconds():
+            await self.async_refresh_apps()
         return {**state, "online": True}
+
+    async def async_refresh_apps(self) -> None:
+        """Fetch the TV's visible apps (kept while the TV is off)."""
+        if self._apps_unsupported:
+            return
+        try:
+            self.apps = await self.client.get_apps()
+            self._apps_fetched = self.hass.loop.time()
+        except BridgeAuthError:
+            return  # the state poll reports this and starts re-pairing
+        except BridgeError as err:
+            if getattr(err, "status", None) == 404:
+                _LOGGER.warning(
+                    "The TV service is older than 1.1.0 and can't list apps; update webos-hassbridge"
+                )
+                self._apps_unsupported = True
+            else:
+                _LOGGER.debug("Could not list apps: %s", err)
+
+    def resolve_app(self, app: str) -> str:
+        """App title (case-insensitive) or app id -> app id."""
+        wanted = app.strip()
+        for a in self.apps:
+            if a["id"] == wanted:
+                return a["id"]
+        matches = [a for a in self.apps if a["title"].casefold() == wanted.casefold()]
+        if len(matches) == 1:
+            return matches[0]["id"]
+        if len(matches) > 1:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="ambiguous_app",
+                translation_placeholders={"app": app, "ids": ", ".join(m["id"] for m in matches)},
+            )
+        if "." in wanted and " " not in wanted:
+            return wanted  # looks like an app id we haven't listed: let the TV decide
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="unknown_app",
+            translation_placeholders={"app": app},
+        )
+
+    async def async_launch(self, app: str, wake: bool = True, timeout: int = 60) -> dict[str, Any]:
+        """Open an app, turning the TV on first when asked.
+
+        Active Standby / screen off: the bridge wakes the screen itself.
+        Fully off (bridge unreachable): Wake-on-LAN, then wait for the bridge.
+        """
+        app_id = self.resolve_app(app)
+        woke_from_off = False
+        if not (self.data or {}).get("online"):
+            if not wake:
+                raise HomeAssistantError("the TV is off; set wake: true to turn it on")
+            macs = tv_macs(self.config_entry.runtime_data.info)
+            if not macs:
+                raise HomeAssistantError("the TV is off and its MAC address is unknown")
+            await self.hass.async_add_executor_job(send_wol, macs)
+            woke_from_off = True
+            deadline = self.hass.loop.time() + timeout
+            while True:
+                await asyncio.sleep(2)
+                try:
+                    await self.client.get_state()
+                    break
+                except BridgeAuthError:
+                    raise
+                except BridgeError:
+                    if self.hass.loop.time() > deadline:
+                        raise HomeAssistantError(
+                            f"the TV did not come on within {timeout} s of Wake-on-LAN"
+                        ) from None
+                    # repeat the packet now and then: the first can be missed
+                    await self.hass.async_add_executor_job(send_wol, macs)
+        try:
+            result = await self.client.launch(app_id, wake=wake)
+        except BridgeError as err:
+            if getattr(err, "status", None) == 404:
+                raise HomeAssistantError(
+                    "the TV service is older than 1.1.0; update webos-hassbridge to launch apps"
+                ) from err
+            raise HomeAssistantError(f"could not open {app}: {err}") from err
+        await self.async_request_refresh()
+        return {"app_id": app_id, "woke": bool(result.get("woke")) or woke_from_off}
 
     async def async_listen(self) -> None:
         """Consume the push stream forever, reconnecting with backoff."""

@@ -10,17 +10,54 @@ log = os.environ.get('FAKE_LUNA_LOG')
 if log:
     open(log,'a').write(json.dumps({'uri':uri,'payload':payload,'app':app})+'\n')
 def out(o): print(json.dumps(o), flush=True)
-if uri.endswith('getPowerState'):
-    out({'returnValue':True,'state':'Active','processing':None})
-    time.sleep(1.5); out({'returnValue':True,'state':'Screen Off'})
-    time.sleep(3600)
+POWER = os.environ.get('FAKE_POWER')  # file holding the simulated power state
+
+def power_get():
+    return open(POWER).read().strip() if POWER and os.path.exists(POWER) else None
+
+def power_set(state):
+    open(POWER, 'w').write(state)
+
+if uri.endswith('getPowerState') and interactive:
+    if power_get() is None:
+        # default script: on, then the screen turns off
+        out({'returnValue':True,'state':'Active','processing':None})
+        time.sleep(1.5); out({'returnValue':True,'state':'Screen Off'})
+        time.sleep(3600)
+    last = None
+    while True:  # follow the state file like a real subscription
+        cur = power_get()
+        if cur != last:
+            out({'returnValue':True,'state':cur}); last = cur
+        time.sleep(0.1)
+elif uri.endswith('getPowerState'):
+    out({'returnValue':True,'state':power_get() or 'Active'})
+elif uri.endswith('power/powerOn'):
+    if power_get() == 'Active Standby':
+        power_set('Active'); out({'returnValue':True,'state':'Active'})
+    else:
+        out({'returnValue':False,'errorText':'not in Active Standby'})
+elif uri.endswith('power/turnOnScreen'):
+    if power_get() == 'Screen Off':
+        power_set('Active'); out({'returnValue':True})
+    else:
+        out({'returnValue':False,'errorText':"The current state must be 'Screen Off'"})
+elif uri.endswith('applicationManager/launch'):
+    if payload.get('id') in ('netflix','youtube.leanback.v4','org.moonfin.webos'):
+        out({'returnValue':True})
+    else:
+        out({'returnValue':False,'errorText':'app not found'})
 elif uri == 'luna://com.webos.applicationManager/getForegroundAppInfo':
     out({'returnValue':False,'errorText':'Unknown method'})   # force fallback uri
 elif uri.endswith('getForegroundAppInfo'):
     out({'returnValue':True,'appId':'netflix'})
     time.sleep(3600)
 elif uri.endswith('listApps'):
-    out({'returnValue':True,'apps':[{'id':'netflix','title':'Netflix'},{'id':'youtube.leanback.v4','title':'YouTube'}]})
+    out({'returnValue':True,'apps':[
+        {'id':'netflix','title':'Netflix','visible':True},
+        {'id':'youtube.leanback.v4','title':'YouTube','visible':True},
+        {'id':'org.moonfin.webos','title':'Moonfin','visible':True},
+        {'id':'com.webos.service.hidden','title':'Hidden Helper','visible':False}]})
 elif uri.endswith('getSystemInfo'):
     out({'returnValue':True,'modelName':'OLED77G36LA','firmwareVersion':'33.21.65','sdkVersion':'8.2.0','boardType':'K8LP'})
 elif uri.endswith('executeOneShot'):

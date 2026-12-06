@@ -54,7 +54,8 @@ class Bridge:
     def env(self) -> dict:
         return dict(os.environ, HASSBRIDGE_DIR=str(self.state), HASSBRIDGE_RUN=str(self.run),
                     LUNA_SEND=str(FAKE / "luna-send"), FAKE_LUNA_LOG=str(self.luna_log),
-                    FAKE_SETTINGS=str(self.tmp / "settings.json"))
+                    FAKE_SETTINGS=str(self.tmp / "settings.json"),
+                    FAKE_POWER=str(self.tmp / "power"))
 
     def start(self) -> None:
         self.proc = subprocess.Popen(
@@ -81,6 +82,13 @@ class Bridge:
     def cli(self, *args: str) -> str:
         return subprocess.run([str(BINARY), *args], env=self.env(), capture_output=True,
                               text=True, check=False).stdout.strip()
+
+    def set_power(self, state: str) -> None:
+        """Simulated TV power state (the bridge's subscription follows it)."""
+        (self.tmp / "power").write_text(state)
+
+    def power(self) -> str:
+        return (self.tmp / "power").read_text().strip()
 
     def pairing_code(self) -> str:
         return (self.run / "pairing-code").read_text().strip()
