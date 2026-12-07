@@ -57,11 +57,4 @@ class WakeButton(BridgeEntity, ButtonEntity):
         self._macs = tv_macs(entry.runtime_data.info)
 
     async def async_press(self) -> None:
-        if self.tv_online:
-            try:
-                await self.coordinator.client.power_on()
-            except BridgeError as err:
-                raise HomeAssistantError(f"could not wake the TV: {err}") from err
-            await self.coordinator.async_request_refresh()
-            return
-        await self.hass.async_add_executor_job(send_wol, self._macs)
+        await self.coordinator.async_turn_on()

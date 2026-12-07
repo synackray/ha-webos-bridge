@@ -18,6 +18,24 @@ def power_get():
 def power_set(state):
     open(POWER, 'w').write(state)
 
+FG = os.environ.get('FAKE_FG')        # file holding the foreground app (file mode)
+STEAL = os.environ.get('FAKE_STEAL')  # app id that grabs focus once, right after a launch
+
+AUDIO = os.environ.get('FAKE_AUDIO')  # JSON file with the simulated audio state
+
+def audio_get():
+    base = {'volume': 12, 'muteStatus': False, 'soundOutput': 'tv_speaker', 'maxVolume': 100}
+    if AUDIO and os.path.exists(AUDIO):
+        base.update(json.load(open(AUDIO)))
+    return base
+
+def audio_set(**kw):
+    a = audio_get(); a.update(kw)
+    if AUDIO: json.dump(a, open(AUDIO, 'w'))
+
+def fg_mode():
+    return FG and os.path.exists(FG)
+
 if uri.endswith('getPowerState') and interactive:
     if power_get() is None:
         # default script: on, then the screen turns off
@@ -42,13 +60,44 @@ elif uri.endswith('power/turnOnScreen'):
         power_set('Active'); out({'returnValue':True})
     else:
         out({'returnValue':False,'errorText':"The current state must be 'Screen Off'"})
+elif uri.endswith('master/getVolume'):
+    out({'returnValue':True,'volumeStatus':audio_get()})
+elif uri.endswith('master/volumeUp') or uri.endswith('master/volumeDown'):
+    a = audio_get(); step = 1 if uri.endswith('Up') else -1
+    audio_set(volume=max(0, min(100, a['volume'] + step))); out({'returnValue':True})
+elif uri.endswith('master/setVolume'):
+    audio_set(volume=int(payload['volume'])); out({'returnValue':True})
+elif uri.endswith('master/muteVolume'):
+    audio_set(muteStatus=bool(payload['muteVolume'])); out({'returnValue':True})
+elif uri.endswith('eim/getAllInputStatus'):
+    out({'returnValue':True,'devices':[
+        {'id':'HDMI_1','label':'HDMI 1','appId':'com.webos.app.hdmi1','connected':True},
+        {'id':'HDMI_2','label':'Sonos Sound Bar','appId':'com.webos.app.hdmi2','connected':True}]})
+elif uri.endswith('power/powerOff'):
+    if POWER: power_set('Active Standby')
+    out({'returnValue':True,'state':'Active Standby'})
+elif uri.endswith('applicationManager/launch') and payload.get('id') == 'com.example.stubborn':
+    out({'returnValue':True})  # accepted, but never comes to the front
 elif uri.endswith('applicationManager/launch'):
-    if payload.get('id') in ('netflix','youtube.leanback.v4','org.moonfin.webos'):
+    if payload.get('id') in ('netflix','youtube.leanback.v4','org.moonfin.webos','com.webos.app.hdmi1','com.webos.app.hdmi2'):
+        if fg_mode():
+            open(FG,'w').write(payload['id'])
+            if STEAL and os.path.exists(STEAL):  # a launcher reclaiming focus after wake
+                thief = open(STEAL).read().strip(); os.remove(STEAL)
+                import subprocess
+                subprocess.Popen(['sh','-c',f'sleep 0.7; printf %s {thief} > {FG}'])
         out({'returnValue':True})
     else:
         out({'returnValue':False,'errorText':'app not found'})
 elif uri == 'luna://com.webos.applicationManager/getForegroundAppInfo':
     out({'returnValue':False,'errorText':'Unknown method'})   # force fallback uri
+elif uri.endswith('getForegroundAppInfo') and fg_mode():
+    last = None
+    while True:
+        cur = open(FG).read().strip()
+        if cur != last:
+            out({'returnValue':True,'appId':cur}); last = cur
+        time.sleep(0.1)
 elif uri.endswith('getForegroundAppInfo'):
     out({'returnValue':True,'appId':'netflix'})
     time.sleep(3600)

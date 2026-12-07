@@ -2,7 +2,7 @@
 
 A Home Assistant integration for **rooted** LG webOS TVs. It talks to the [webos-hassbridge](https://github.com/synackray/webos-hassbridge) service running on the TV, using mutual TLS 1.3 and one-time code pairing. There's no MQTT, no broker and no shared token.
 
-It complements HA's built-in **LG webOS TV** integration and doesn't replace it. Keep that one for the `media_player` (volume, inputs). This one adds what only root can see and do, including waking the TV straight into an app.
+It covers what HA's built-in **LG webOS TV** integration does (power, volume, inputs, apps) plus what only root can see and do, including waking the TV straight into an app.
 
 Built for an LG OLED77G36LA (G3, webOS 23).
 
@@ -20,12 +20,15 @@ Built for an LG OLED77G36LA (G3, webOS 23).
 | `binary_sensor.…_bridge_online` | Is the bridge answering. |
 | `switch.…_stay_awake_when_off` | LG's *Always Ready*: keeps the TV reachable while "off" (see below). |
 | `button.…_reboot` | Reboots the TV. |
+| `media_player.…` | Power (standby, not shutdown), volume and mute, and one source list: HDMI inputs then apps. With sound on a soundbar over ARC/optical there's no volume slider: the soundbar owns the level. |
 | `select.…_app` | The foreground app; choose one to open it, turning the TV on first if needed. Stays usable while the TV is off. |
 | `button.…_wake` | *Turn on*: wakes the screen from standby, or sends Wake-on-LAN when the TV is fully off. |
 | `camera.…_screen` | Screenshot. **Disabled by default.** DRM video captures as black. |
 | `notify.…_toast` | Use with `notify.send_message` to pop a toast on the TV. |
 
 Stats refresh every 15 s; you can change this under *Configure*. Power and app changes arrive instantly regardless.
+
+Also under *Configure*: **Reclaim focus after waking.** When HA turns the TV on to open an app, some home screens (LG's, or a custom one like Luma) reopen themselves a moment later. By default the app is opened again only if the home screen took over, so switching apps yourself right after the TV wakes is left alone. You can also pick *From any app* or *Off*. If an app never opens at all, the action fails with an error so automations can notice.
 
 ### Actions
 

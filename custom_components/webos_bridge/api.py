@@ -140,12 +140,39 @@ class BridgeClient:
     async def get_apps(self) -> list[dict[str, str]]:
         return (await self._request("GET", "/apps"))["apps"]
 
+    async def get_inputs(self) -> list[dict[str, Any]]:
+        return (await self._request("GET", "/inputs"))["inputs"]
+
+    async def power_off(self) -> None:
+        await self._request("POST", "/power-off")
+
+    async def volume(
+        self, action: str, *, level: int | None = None, mute: bool | None = None
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"action": action}
+        if level is not None:
+            body["level"] = level
+        if mute is not None:
+            body["mute"] = mute
+        return await self._request("POST", "/volume", json_body=body)
+
     async def power_on(self) -> dict[str, Any]:
         return await self._request("POST", "/power-on", timeout=30)
 
-    async def launch(self, app_id: str, wake: bool = True) -> dict[str, Any]:
+    async def launch(
+        self, app_id: str, wake: bool = True, guard: bool = False, reclaim: str = "home"
+    ) -> dict[str, Any]:
+        """Open an app.
+
+        After a wake (or with ``guard``, when we woke the TV with Wake-on-LAN)
+        the bridge watches for something taking focus back and relaunches,
+        per ``reclaim``: "home" (only from the home screen), "any" or "off".
+        """
         return await self._request(
-            "POST", "/launch", json_body={"app_id": app_id, "wake": wake}, timeout=35
+            "POST",
+            "/launch",
+            json_body={"app_id": app_id, "wake": wake, "guard": guard, "reclaim": reclaim},
+            timeout=60,
         )
 
     async def reboot(self) -> None:

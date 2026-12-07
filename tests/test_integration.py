@@ -39,6 +39,17 @@ async def _wait_for(hass: HomeAssistant, entity_id: str, value: str, timeout: fl
     raise AssertionError(f"{entity_id} is {st.state if st else None!r}, expected {value!r}")
 
 
+async def _wait_attr(hass: HomeAssistant, entity_id: str, attr: str, value, timeout: float = 8) -> None:
+    for _ in range(int(timeout * 10)):
+        await hass.async_block_till_done()
+        st = hass.states.get(entity_id)
+        if st and st.attributes.get(attr) == value:
+            return
+        await asyncio.sleep(0.1)
+    st = hass.states.get(entity_id)
+    raise AssertionError(f"{entity_id}.{attr} is {st.attributes.get(attr) if st else None!r}, expected {value!r}")
+
+
 async def _start_flow(hass: HomeAssistant, port: int) -> dict:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -285,7 +296,7 @@ async def test_full_lifecycle(hass: HomeAssistant, bridge) -> None:
     assert set(ids) >= {
         "power_state", "foreground_app", "soc_temperature", "memory_used", "cpu_load",
         "storage_free", "last_boot", "online", "reboot", "wake", "screen", "toast", "keep_awake",
-        "app",
+        "app", "tv",
     }
     await _wait_for(hass, ids["foreground_app"], "Netflix")
     await _wait_for(hass, ids["power_state"], "screen_off")
@@ -386,13 +397,15 @@ async def test_app_select(hass: HomeAssistant, bridge) -> None:
 
 
 async def test_launch_wakes_from_active_standby(hass: HomeAssistant, bridge) -> None:
+    bridge.set_foreground("com.webos.app.home")
     entry = await _paired_with_power(hass, bridge, "Active Standby")
     ids = _ids(hass, entry)
     await _wait_for(hass, ids["power_state"], "standby")
     resp = await hass.services.async_call(
         DOMAIN, "launch_app", {"app": "moonfin"}, blocking=True, return_response=True
     )
-    assert resp == {"app_id": "org.moonfin.webos", "woke": True}
+    assert resp == {"app_id": "org.moonfin.webos", "woke": True, "opened": True,
+                    "relaunched": 0, "displaced_by": ""}
     uris = [c["uri"] for c in bridge.luna_calls()]
     assert uris.index("luna://com.webos.service.tvpower/power/powerOn") < uris.index(
         "luna://com.webos.applicationManager/launch")
@@ -400,9 +413,88 @@ async def test_launch_wakes_from_active_standby(hass: HomeAssistant, bridge) -> 
     await _wait_for(hass, ids["power_state"], "on")
 
 
+async def test_launch_survives_launcher_stealing_focus(hass: HomeAssistant, bridge) -> None:
+    """A home-screen launcher (like Luma) reopens itself just after wake."""
+    bridge.stop()
+    bridge.set_power("Active Standby")
+    bridge.set_foreground("com.luma.home")
+    bridge.set_home_app("com.luma.home")          # Luma is the home screen
+    bridge.start()
+    entry = await _pair(hass, bridge)
+    bridge.steal_focus_once("com.luma.home")
+    resp = await hass.services.async_call(
+        DOMAIN, "launch_app", {"app": "YouTube"}, blocking=True, return_response=True
+    )
+    assert resp["woke"] is True
+    assert _launches(bridge) == ["youtube.leanback.v4", "youtube.leanback.v4"]  # reclaimed once
+    assert bridge.foreground() == "youtube.leanback.v4"
+    await _wait_for(hass, _ids(hass, entry)["foreground_app"], "YouTube")
+
+
+async def _woken_launch(hass, bridge, thief: str, reclaim: str | None = None, app: str = "YouTube"):
+    bridge.stop()
+    bridge.set_power("Active Standby")
+    bridge.set_foreground("com.luma.home")
+    bridge.set_home_app("com.luma.home")
+    bridge.start()
+    entry = await _pair(hass, bridge)
+    if reclaim:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {"scan_interval": 15, "reclaim_focus": reclaim}
+        )
+        await hass.async_block_till_done()
+    if thief:
+        bridge.steal_focus_once(thief)
+    return await hass.services.async_call(
+        DOMAIN, "launch_app", {"app": app}, blocking=True, return_response=True
+    )
+
+
+async def test_reclaim_home_leaves_other_apps_alone(hass: HomeAssistant, bridge) -> None:
+    """Default: something that isn't the home screen (likely you) keeps focus."""
+    resp = await _woken_launch(hass, bridge, thief="netflix")
+    assert resp["opened"] is True and resp["relaunched"] == 0
+    assert resp["displaced_by"] == "netflix"
+    assert _launches(bridge) == ["youtube.leanback.v4"]
+
+
+async def test_reclaim_any(hass: HomeAssistant, bridge) -> None:
+    resp = await _woken_launch(hass, bridge, thief="netflix", reclaim="any")
+    assert resp["relaunched"] == 1 and resp["displaced_by"] == ""
+    assert bridge.foreground() == "youtube.leanback.v4"
+
+
+async def test_reclaim_off(hass: HomeAssistant, bridge) -> None:
+    resp = await _woken_launch(hass, bridge, thief="com.luma.home", reclaim="off")
+    assert resp["relaunched"] == 0 and resp["displaced_by"] == "com.luma.home"
+    assert _launches(bridge) == ["youtube.leanback.v4"]
+
+
+async def test_app_that_never_opens_is_an_error(hass: HomeAssistant, bridge) -> None:
+    with pytest.raises(HomeAssistantError, match="did not open"):
+        await _woken_launch(hass, bridge, thief="", app="com.example.stubborn")
+    assert _launches(bridge) == ["com.example.stubborn", "com.example.stubborn"]  # one retry
+
+
+async def test_no_focus_fight_when_tv_already_on(hass: HomeAssistant, bridge) -> None:
+    """Without a wake there's no guard: switching apps by hand isn't overridden."""
+    bridge.stop()
+    bridge.set_power("Active")
+    bridge.set_foreground("netflix")
+    bridge.start()
+    await _pair(hass, bridge)
+    bridge.steal_focus_once("com.luma.home")
+    await hass.services.async_call(DOMAIN, "launch_app", {"app": "YouTube"}, blocking=True)
+    await asyncio.sleep(1.5)
+    assert _launches(bridge) == ["youtube.leanback.v4"]
+    assert bridge.foreground() == "com.luma.home"
+
+
 async def test_launch_wakes_from_full_suspend(hass: HomeAssistant, bridge, monkeypatch) -> None:
     from custom_components.webos_bridge import coordinator as coord
 
+    bridge.set_foreground("netflix")             # fake TV tracks the foreground app
     entry = await _paired_with_power(hass, bridge, "Active")
     ids = _ids(hass, entry)
     bridge.stop()                                            # TV suspended: bridge unreachable
@@ -420,7 +512,8 @@ async def test_launch_wakes_from_full_suspend(hass: HomeAssistant, bridge, monke
     await hass.services.async_call("select", "select_option",
                                    {"entity_id": ids["app"], "option": "YouTube"}, blocking=True)
     assert sent and sent[0]                                  # Wake-on-LAN went to the TV's MACs
-    assert _launches(bridge) == ["youtube.leanback.v4"]
+    assert _launches(bridge) == ["youtube.leanback.v4"]      # reached the foreground: no relaunch
+    assert bridge.foreground() == "youtube.leanback.v4"
 
 
 async def test_launch_unknown_app(hass: HomeAssistant, bridge) -> None:
@@ -436,19 +529,72 @@ async def test_launch_unknown_app(hass: HomeAssistant, bridge) -> None:
 
 
 async def test_turn_on_button(hass: HomeAssistant, bridge, monkeypatch) -> None:
-    from custom_components.webos_bridge import button
+    from custom_components.webos_bridge import coordinator as coord
 
     entry = await _paired_with_power(hass, bridge, "Active Standby")
     btn = _ids(hass, entry)["wake"]
     await hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
     assert bridge.power() == "Active"                        # woken by the bridge, no WOL needed
     sent = []
-    monkeypatch.setattr(button, "send_wol", lambda macs: sent.append(macs))
+    monkeypatch.setattr(coord, "send_wol", lambda macs: sent.append(macs))
     bridge.stop()
     await entry.runtime_data.coordinator.async_refresh()
     await hass.async_block_till_done()
     await hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
     assert len(sent) == 1                                    # fully off: Wake-on-LAN
+
+
+# ---------------------------------------------------------------- media player
+
+
+async def test_media_player(hass: HomeAssistant, bridge) -> None:
+    from homeassistant.components.media_player import MediaPlayerEntityFeature as F
+
+    bridge.set_foreground("netflix")
+    entry = await _paired_with_power(hass, bridge, "Active")
+    mp = _ids(hass, entry)["tv"]
+    st = hass.states.get(mp)
+    assert st.state == "on"
+    assert st.attributes["source_list"] == ["HDMI 1", "Sonos Sound Bar", "Moonfin", "Netflix", "YouTube"]
+    await _wait_attr(hass, mp, "source", "Netflix")
+    assert st.attributes["volume_level"] == 0.12 and st.attributes["is_volume_muted"] is False
+    assert st.attributes["supported_features"] & F.VOLUME_SET
+
+    async def call(service, **data):
+        await hass.services.async_call("media_player", service, {"entity_id": mp, **data}, blocking=True)
+        await hass.async_block_till_done()
+
+    await call("volume_up")
+    assert bridge.audio()["volume"] == 13
+    await call("volume_mute", is_volume_muted=True)
+    assert bridge.audio()["muteStatus"] is True
+    await call("volume_set", volume_level=0.3)
+    assert hass.states.get(mp).attributes["volume_level"] == 0.3
+
+    await call("select_source", source="Sonos Sound Bar")             # an HDMI input
+    assert bridge.foreground() == "com.webos.app.hdmi2"
+    await _wait_attr(hass, mp, "source", "Sonos Sound Bar")             # pushed via the event stream
+
+    await call("turn_off")                                              # standby, not shutdown
+    assert bridge.power() == "Active Standby"
+    assert not any(c["uri"].endswith("shutDown") for c in bridge.luna_calls())
+    await _wait_for(hass, mp, "off")
+    await call("turn_on")
+    assert bridge.power() == "Active"
+    await _wait_for(hass, mp, "on")
+
+
+async def test_media_player_with_soundbar(hass: HomeAssistant, bridge) -> None:
+    """Sound over ARC: the soundbar owns the level, so step + mute only."""
+    from homeassistant.components.media_player import MediaPlayerEntityFeature as F
+
+    bridge.set_audio(volume=0, soundOutput="external_arc")
+    entry = await _paired_with_power(hass, bridge, "Active")
+    st = hass.states.get(_ids(hass, entry)["tv"])
+    assert "volume_level" not in st.attributes
+    assert not st.attributes["supported_features"] & F.VOLUME_SET
+    assert st.attributes["supported_features"] & F.VOLUME_STEP
+    assert st.attributes["sound_output"] == "external_arc"
 
 
 def test_pairing_vector_matches_tv() -> None:

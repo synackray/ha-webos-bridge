@@ -42,10 +42,12 @@
     "step": {
       "init": {
         "data": {
-          "scan_interval": "Polling interval"
+          "scan_interval": "Polling interval",
+          "reclaim_focus": "Reclaim focus after waking"
         },
         "data_description": {
-          "scan_interval": "How often to refresh system stats. Power and app changes are pushed instantly regardless."
+          "scan_interval": "How often to refresh system stats. Power and app changes are pushed instantly regardless.",
+          "reclaim_focus": "When the TV is turned on to open an app, some home screens (LG's, or a custom one such as Luma) reopen themselves a moment later. This decides whether the app is opened again when that happens."
         }
       }
     }
@@ -128,6 +130,9 @@
     },
     "ambiguous_app": {
       "message": "More than one app is called \"{app}\" ({ids}); use the app id instead."
+    },
+    "app_not_opened": {
+      "message": "{app} did not open on the TV; {current} is in front."
     }
   },
   "services": {
@@ -195,6 +200,15 @@
           "name": "Timeout",
           "description": "How long to wait for the TV to come on from full standby (Wake-on-LAN)."
         }
+      }
+    }
+  },
+  "selector": {
+    "reclaim_focus": {
+      "options": {
+        "home": "From the home screen only (recommended)",
+        "any": "From any app",
+        "off": "Off"
       }
     }
   }

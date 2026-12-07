@@ -55,7 +55,11 @@ class Bridge:
         return dict(os.environ, HASSBRIDGE_DIR=str(self.state), HASSBRIDGE_RUN=str(self.run),
                     LUNA_SEND=str(FAKE / "luna-send"), FAKE_LUNA_LOG=str(self.luna_log),
                     FAKE_SETTINGS=str(self.tmp / "settings.json"),
-                    FAKE_POWER=str(self.tmp / "power"))
+                    FAKE_POWER=str(self.tmp / "power"),
+                    FAKE_FG=str(self.tmp / "fg"),
+                    FAKE_STEAL=str(self.tmp / "steal"),
+                    FAKE_AUDIO=str(self.tmp / "audio.json"),
+                    HASSBRIDGE_HOME_FILE=str(self.tmp / "homechooser_home"))
 
     def start(self) -> None:
         self.proc = subprocess.Popen(
@@ -86,6 +90,27 @@ class Bridge:
     def set_power(self, state: str) -> None:
         """Simulated TV power state (the bridge's subscription follows it)."""
         (self.tmp / "power").write_text(state)
+
+    def set_foreground(self, app_id: str) -> None:
+        (self.tmp / "fg").write_text(app_id)
+
+    def foreground(self) -> str:
+        return (self.tmp / "fg").read_text().strip()
+
+    def steal_focus_once(self, app_id: str) -> None:
+        """The next launch gets pre-empted by app_id ~0.7 s later (like Luma on wake)."""
+        (self.tmp / "steal").write_text(app_id)
+
+    def set_home_app(self, app_id: str) -> None:
+        """What Homebrew Channel's home chooser made the home screen."""
+        (self.tmp / "homechooser_home").write_text(app_id + "\n")
+
+    def audio(self) -> dict:
+        p = self.tmp / "audio.json"
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    def set_audio(self, **kw) -> None:
+        (self.tmp / "audio.json").write_text(json.dumps(kw))
 
     def power(self) -> str:
         return (self.tmp / "power").read_text().strip()

@@ -18,7 +18,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import BridgeAuthError, BridgeClient, BridgeConnectionError, BridgeError
-from .const import DOMAIN, SSE_MAX_BACKOFF
+from .const import CONF_RECLAIM, DEFAULT_RECLAIM, DOMAIN, SSE_MAX_BACKOFF
 from .wol import send_wol, tv_macs
 
 APPS_REFRESH = timedelta(minutes=30)
@@ -65,10 +65,13 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self._was_online: bool | None = None
         self.apps: list[dict[str, str]] = []
+        self.inputs: list[dict[str, Any]] = []
+        self._push_seq = 0  # bumped by every pushed event
         self._apps_fetched: float = 0.0
         self._apps_unsupported = False
 
     async def _async_update_data(self) -> dict[str, Any]:
+        seq_at_start = self._push_seq
         try:
             state = await self.client.get_state()
         except BridgeAuthError as err:
@@ -80,6 +83,12 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return {"online": False}
         if self._was_online is False:
             _LOGGER.info("TV at %s is reachable again", self.client.host)
+        if self._push_seq != seq_at_start and self.data:
+            # An event arrived while this poll was in flight: it's newer than
+            # the poll's snapshot, so keep the pushed power/app state.
+            for key in ("power", "app"):
+                if key in self.data:
+                    state[key] = self.data[key]
         came_online = self._was_online is not True
         self._was_online = True
         if came_online or self.hass.loop.time() - self._apps_fetched > APPS_REFRESH.total_seconds():
@@ -93,6 +102,10 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             self.apps = await self.client.get_apps()
             self._apps_fetched = self.hass.loop.time()
+            try:
+                self.inputs = await self.client.get_inputs()
+            except BridgeError as err:
+                _LOGGER.debug("Could not list inputs: %s", err)
         except BridgeAuthError:
             return  # the state poll reports this and starts re-pairing
         except BridgeError as err:
@@ -127,6 +140,20 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             translation_placeholders={"app": app},
         )
 
+    async def async_turn_on(self) -> None:
+        """Screen on from standby, or Wake-on-LAN when the TV is fully off."""
+        if (self.data or {}).get("online"):
+            try:
+                await self.client.power_on()
+            except BridgeError as err:
+                raise HomeAssistantError(f"could not wake the TV: {err}") from err
+        else:
+            macs = tv_macs(self.config_entry.runtime_data.info)
+            if not macs:
+                raise HomeAssistantError("the TV is off and its MAC address is unknown")
+            await self.hass.async_add_executor_job(send_wol, macs)
+        await self.async_request_refresh()
+
     async def async_launch(self, app: str, wake: bool = True, timeout: int = 60) -> dict[str, Any]:
         """Open an app, turning the TV on first when asked.
 
@@ -159,7 +186,12 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # repeat the packet now and then: the first can be missed
                     await self.hass.async_add_executor_job(send_wol, macs)
         try:
-            result = await self.client.launch(app_id, wake=wake)
+            result = await self.client.launch(
+                app_id,
+                wake=wake,
+                guard=woke_from_off,
+                reclaim=self.config_entry.options.get(CONF_RECLAIM, DEFAULT_RECLAIM),
+            )
         except BridgeError as err:
             if getattr(err, "status", None) == 404:
                 raise HomeAssistantError(
@@ -167,7 +199,21 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ) from err
             raise HomeAssistantError(f"could not open {app}: {err}") from err
         await self.async_request_refresh()
-        return {"app_id": app_id, "woke": bool(result.get("woke")) or woke_from_off}
+        if result.get("opened") is False:
+            # Only known after a wake, when the bridge watched the foreground.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="app_not_opened",
+                translation_placeholders={
+                    "app": app,
+                    "current": result.get("displaced_by") or "nothing",
+                },
+            )
+        out: dict[str, Any] = {"app_id": app_id, "woke": bool(result.get("woke")) or woke_from_off}
+        for key in ("opened", "relaunched", "displaced_by"):
+            if key in result:
+                out[key] = result[key]
+        return out
 
     async def async_listen(self) -> None:
         """Consume the push stream forever, reconnecting with backoff."""
@@ -200,6 +246,7 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _apply_event(self, event: dict[str, Any]) -> None:
         if not isinstance(event, dict):
             return
+        self._push_seq += 1
         data = dict(self.data or {})
         changed = False
         for key in ("power", "app"):

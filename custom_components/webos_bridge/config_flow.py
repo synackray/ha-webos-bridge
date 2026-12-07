@@ -24,10 +24,16 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
 )
 
 from .api import BridgeClient, BridgeError, PairingError
 from .const import (
+    CONF_RECLAIM,
+    DEFAULT_RECLAIM,
+    RECLAIM_MODES,
     CONF_CLIENT_CERT,
     CONF_CLIENT_KEY,
     CONF_CLIENT_NAME,
@@ -254,9 +260,13 @@ class WebOSBridgeOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(
-                data={CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL])}
+                data={
+                    CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
+                    CONF_RECLAIM: user_input[CONF_RECLAIM],
+                }
             )
         current = self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        reclaim = self.config_entry.options.get(CONF_RECLAIM, DEFAULT_RECLAIM)
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -266,7 +276,14 @@ class WebOSBridgeOptionsFlow(OptionsFlow):
                             min=5, max=300, step=1, mode=NumberSelectorMode.BOX,
                             unit_of_measurement="s",
                         )
-                    )
+                    ),
+                    vol.Required(CONF_RECLAIM, default=reclaim): SelectSelector(
+                        SelectSelectorConfig(
+                            options=RECLAIM_MODES,
+                            mode=SelectSelectorMode.LIST,
+                            translation_key=CONF_RECLAIM,
+                        )
+                    ),
                 }
             ),
         )

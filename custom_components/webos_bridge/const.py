@@ -18,6 +18,9 @@ CONF_CLIENT_NAME: Final = "client_name"
 CONF_MODEL: Final = "model"
 CONF_DEVICE_ID: Final = "device_id"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
+CONF_RECLAIM: Final = "reclaim_focus"
+DEFAULT_RECLAIM: Final = "home"
+RECLAIM_MODES: Final = ["home", "any", "off"]
 
 SSE_READ_TIMEOUT: Final = 45  # bridge pings every 15 s; silence for 45 s means the TV went away
 SSE_MAX_BACKOFF: Final = timedelta(seconds=60)
