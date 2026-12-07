@@ -1,54 +1,49 @@
-# ha-webos-bridge
+# webOS Bridge for Home Assistant (rooted LG TVs)
 
-A Home Assistant integration for **rooted** LG webOS TVs. It talks to the [webos-hassbridge](https://github.com/synackray/webos-hassbridge) service running on the TV, using mutual TLS 1.3 and one-time code pairing. There's no MQTT, no broker and no shared token.
+> [!IMPORTANT]
+> **This is an unofficial integration for rooted TVs, and it has only been tested on one model:** an LG OLED77G36LA (2023 G3, webOS 23, firmware 03.31.45), with Home Assistant 2026.12. It may work on other rooted LG TVs from 2022 onwards, but I can't confirm that. It is maintained by one person on a best-effort basis and is not affiliated with LG, Home Assistant or the webOS Homebrew project. Please report problems [here](https://github.com/synackray/ha-webos-bridge/issues).
 
-It covers what HA's built-in **LG webOS TV** integration does (power, volume, inputs, apps) plus what only root can see and do, including waking the TV straight into an app.
+Controls and monitors a rooted LG webOS TV from Home Assistant. It talks to the [webos-hassbridge](https://github.com/synackray/webos-hassbridge) service on the TV over mutual TLS 1.3, paired once with a code shown on the TV. There's no MQTT, no broker and no shared password.
 
-Built for an LG OLED77G36LA (G3, webOS 23).
+It does what HA's built-in **LG webOS TV** integration does (power, volume, inputs, apps), plus what only root can do. The main difference: it can still reach the TV while it's off, so you can turn the TV on straight into an app from a scene or automation.
 
 ## What you get
 
-| Entity | Notes |
-|---|---|
-| `sensor.…_power_state` | `on`, `screen_off`, `screen_saver`, `standby`, `off`, `other`. Raw webOS state in attributes. Pushed live. |
-| `sensor.…_foreground_app` | App title (e.g. *Netflix*); `app_id` attribute. Pushed live. |
-| `sensor.…_soc_temperature` | Hottest thermal zone, °C. |
-| `sensor.…_memory_used` | % of RAM in use. |
-| `sensor.…_cpu_load` | 1-min load average (5/15-min as attributes). |
-| `sensor.…_storage_free` | Free space on `/media/developer`. |
-| `sensor.…_last_boot` | Boot timestamp. |
-| `binary_sensor.…_bridge_online` | Is the bridge answering. |
-| `switch.…_stay_awake_when_off` | LG's *Always Ready*: keeps the TV reachable while "off" (see below). |
-| `button.…_reboot` | Reboots the TV. |
-| `media_player.…` | Power (standby, not shutdown), volume and mute, and one source list: HDMI inputs then apps. With sound on a soundbar over ARC/optical there's no volume slider: the soundbar owns the level. |
-| `select.…_app` | The foreground app; choose one to open it, turning the TV on first if needed. Stays usable while the TV is off. |
-| `button.…_wake` | *Turn on*: wakes the screen from standby, or sends Wake-on-LAN when the TV is fully off. |
-| `camera.…_screen` | Screenshot. **Disabled by default.** DRM video captures as black. |
-| `notify.…_toast` | Use with `notify.send_message` to pop a toast on the TV. |
+| Entity                               | What it does                                                                          |
+|--------------------------------------|---------------------------------------------------------------------------------------|
+| `media_player.<tv>`                  | Power, volume, mute, and one source list: HDMI inputs, then apps                       |
+| `select.<tv>_app`                    | The app in front. Pick one to open it, turning the TV on first. Works while the TV is off |
+| `button.<tv>_turn_on`                | *Turn on*: wakes the screen from standby, or sends Wake-on-LAN when the TV is fully off |
+| `switch.<tv>_stay_awake_when_off`    | LG's *Always Ready*. Keeps the TV reachable while it's off (see below)                |
+| `sensor.<tv>_power_state`            | `on`, `screen_off`, `screen_saver`, `standby` or `off`. Updates instantly              |
+| `sensor.<tv>_foreground_app`         | The app in front, with its app ID. Updates instantly                                  |
+| `sensor.<tv>_soc_temperature`        | SoC temperature in °C                                                                  |
+| `sensor.<tv>_memory_used`            | RAM in use, %                                                                          |
+| `sensor.<tv>_cpu_load_1_min`         | 1-minute load average (5 and 15 minutes as attributes)                                 |
+| `sensor.<tv>_storage_free`           | Free space on `/media/developer`                                                       |
+| `sensor.<tv>_last_boot`              | When the TV last booted                                                                |
+| `binary_sensor.<tv>_bridge_online`   | Whether the TV service is answering                                                    |
+| `button.<tv>_reboot`                 | Reboots the TV                                                                         |
+| `notify.<tv>_toast`                  | Shows a message on the TV, with `notify.send_message`                                  |
+| `camera.<tv>_screen`                 | Screenshot of what's on screen. **Off by default.** Protected video shows as black     |
 
-Stats refresh every 15 s; you can change this under *Configure*. Power and app changes arrive instantly regardless.
+`<tv>` is your TV's name, for example `lg_oled77g36la`.
 
-Also under *Configure*: **Reclaim focus after waking.** When HA turns the TV on to open an app, some home screens (LG's, or a custom one like Luma) reopen themselves a moment later. By default the app is opened again only if the home screen took over, so switching apps yourself right after the TV wakes is left alone. You can also pick *From any app* or *Off*. If an app never opens at all, the action fails with an error so automations can notice.
+### Sound through a soundbar
 
-### Actions
+If the TV's sound goes to a soundbar over HDMI ARC or optical, the soundbar owns the volume level and the TV always reports 0. The media player then offers volume up, down and mute (passed through to the soundbar), but no volume slider. Use the soundbar's own integration for the level, for example Sonos.
 
-**`webos_bridge.luna_call`** runs a luna call on the TV and returns the response. The TV's `lunaAllow` setting limits which URIs are allowed.
+## Actions
 
-```yaml
-action: webos_bridge.luna_call
-data:
-  uri: luna://com.webos.service.tvpower/power/turnOffScreen
-  payload: {}
-response_variable: result
-```
-
-**`webos_bridge.launch_app`** opens an app by its title or app ID, turning the TV on first. From standby (*Stay awake when off*) the bridge wakes the screen and opens the app as soon as the TV reports it's on. From full suspend it sends Wake-on-LAN and waits for the bridge (up to `timeout`, default 60 s).
+**`webos_bridge.launch_app`** opens an app by its title or app ID, turning the TV on first:
 
 ```yaml
 action: webos_bridge.launch_app
 data:
   app: Moonfin
 ```
+
+If the TV is in standby, the service wakes the screen and opens the app as soon as the TV reports it's on. If the TV is fully off, it sends Wake-on-LAN and waits for the TV, for up to 60 seconds by default (`timeout`). The response says whether the app opened. If it never opened, the action fails, so an automation can notice.
 
 A scene can do the same by setting the App select:
 
@@ -59,53 +54,92 @@ scene:
       select.lg_oled77g36la_app: Moonfin
 ```
 
-**`webos_bridge.run_command`** runs a shell command as root and returns `stdout`, `stderr` and `exit_code`. It's off unless `allowShell` is enabled on the TV.
+**`webos_bridge.luna_call`** runs a luna call on the TV and returns the response. The TV's `lunaAllow` setting limits which calls are allowed.
+
+```yaml
+action: webos_bridge.luna_call
+data:
+  uri: luna://com.webos.service.tvpower/power/turnOffScreen
+  payload: {}
+response_variable: result
+```
+
+**`webos_bridge.run_command`** runs a shell command on the TV as root and returns `stdout`, `stderr` and `exit_code`. It is off unless you turn on `allowShell` on the TV.
 
 `config_entry_id` is only needed with more than one TV.
 
+## Requirements
+
+- A rooted LG webOS TV with [webos-hassbridge](https://github.com/synackray/webos-hassbridge) installed.
+- Home Assistant 2026.2 or later.
+- For Wake-on-LAN from full standby: *Settings → General → Devices → External Devices → TV On With Mobile → Turn on via Wi-Fi* on the TV (this also covers wired LAN).
+
 ## Install
 
-1. Install the service on the TV: see [webos-hassbridge](https://github.com/synackray/webos-hassbridge#install).
-2. **HACS:** *HACS → ⋮ → Custom repositories →* add `https://github.com/synackray/ha-webos-bridge` as type *Integration*, then install **webOS Bridge (rooted LG TV)**. **Manual:** copy `custom_components/webos_bridge` into `config/custom_components/`.
-3. Restart HA, then go to *Settings → Devices & services → Add integration → webOS Bridge* and enter the TV's IP.
-4. The TV shows **Home Assistant pairing code: XXXX-XXXX-XXXX-XXXX**. Type it in; case, dashes and O/0 or I/1 mix-ups don't matter. You have 3 minutes and 3 tries. If the screen is off, run `/home/root/hassbridge/hassbridge pair-code` on the TV over SSH.
+1. Install the service on the TV. See [webos-hassbridge](https://github.com/synackray/webos-hassbridge#install).
+2. In Home Assistant, open the HACS Marketplace, choose **Add from a GitHub link**, enter `https://github.com/synackray/ha-webos-bridge`, then install **webOS Bridge (rooted LG TV)**. HACS asks you to connect GitHub the first time.
+3. Restart Home Assistant.
+4. Go to *Settings → Devices & services → Add integration → webOS Bridge* and enter the TV's IP address.
+5. The TV shows **Home Assistant pairing code: XXXX-XXXX-XXXX-XXXX**. Type it in. Case, dashes and O/0 or I/1 mix-ups don't matter. You have 3 minutes and 3 tries.
 
-Optionally, check that the certificate fingerprint shown in the pairing dialog matches the one the TV installer printed.
+If the screen is off, get the code over SSH: `/home/root/hassbridge/hassbridge pair-code`. You can also check that the certificate fingerprint in the pairing dialog matches the one the TV installer printed.
 
-If the TV is reinstalled or you revoke HA on the TV, HA shows a *re-pair* notice. Entities and history are kept.
+Use the TV's IP address if Home Assistant can't resolve its hostname. Give the TV a DHCP reservation so the address doesn't change.
 
-## Security, briefly
+## Update
 
-- **Pairing:** the code proves to both sides that they're talking to each other, without ever being sent. HA sends a proof (HMAC) keyed by the code that covers both certificate fingerprints. The TV checks it against the certificates it actually sees and answers with its own proof. A man in the middle presents a different certificate, so pairing fails. This is covered by a test with a real TLS-intercepting proxy, which also checks that the code never appears on the wire.
-- **Afterwards:** mutual TLS 1.3 with both certificates pinned. The TV answers nothing but `/health` and pairing to unpaired clients, and HA trusts nothing but the TV's own certificate.
-- **Limiting what HA can do:** on the TV, keep `allowShell` off, narrow `lunaAllow` and set `allowFrom` to your HA host.
-- **Backups:** HA's client key is stored in its config entries, as tokens are for other integrations. If a backup leaks, run `hassbridge unpair --all` on the TV and re-pair.
+HACS offers new releases under *Settings → Updates*. Install the update and restart Home Assistant. The TV stays paired.
 
-The full protocol and threat model are in the [webos-hassbridge README](https://github.com/synackray/webos-hassbridge#security).
+The TV service is updated separately, with its installer. See [webos-hassbridge](https://github.com/synackray/webos-hassbridge#update). Update the TV service first when a release needs both.
+
+## Options
+
+Under *Settings → Devices & services → webOS Bridge → Configure*:
+
+| Option                         | Default               | What it does                                                         |
+|--------------------------------|-----------------------|----------------------------------------------------------------------|
+| Polling interval               | 15 s                  | How often stats refresh. Power and app changes are instant regardless |
+| Reclaim focus after waking     | From the home screen only | What happens when something takes over right after the TV wakes into an app |
+
+Some home screens reopen themselves a moment after the TV wakes, which can push the app you asked for into the background. LG's own home screen does this, and so do custom home screens such as Luma. **From the home screen only** opens your app again in that case but leaves you alone if you pick another app yourself. **From any app** always opens it again, and **Off** never does.
 
 ## Staying reachable while the TV is off
 
-By default, pressing power **suspends the TV to RAM**. The bridge freezes with everything else, `power_state` reads `off`, and only Wake-on-LAN reaches the TV.
+By default, pressing power suspends the TV to RAM. The service on the TV freezes with everything else, `power_state` reads `off`, and only Wake-on-LAN reaches the TV.
 
-Turn on **Stay awake when off** and the power button parks the TV in **Active Standby** instead: screen off, system and network running. Every sensor, toasts, actions and the live stream keep working, and `power_state` reads `standby`, so automations can still tell watching from not watching.
+Turn on **Stay awake when off** and the power button parks the TV in **Active Standby** instead. The screen is off, but the system and network keep running, so everything keeps working and `power_state` reads `standby`. Automations can still tell watching from not watching.
 
-- The switch flips LG's own *Always Ready* setting (`general.alwaysOn`, 2022+ models), the same mechanism LG uses for AirPlay and HomeKit while off. The bridge deliberately does **not** refuse the TV's suspend votes: community testing found that doing so makes the TV cut power and cold-boot.
-- OLED panel maintenance (the short compensation cycle after switch-off) still runs in Active Standby.
-- **Standby power:** about 12 W was measured on a 2022 42" C2, against well under 1 W suspended. Expect a bit more on a 77" G3.
-- **Wallpaper:** in *Settings → General → Always Ready*, choose the option **without the background screen**, so no static image sits on the OLED panel.
-- **Refresh reboot:** webOS reboots itself after about 24 h of uptime, at the next switch-off. The bridge comes back on its own after a couple of minutes.
-- **Forced power-off:** some newer firmwares (webOS 24/25) can cut power about 4 h after such a reboot. It's untested on webOS 23. *Wake* or the remote brings the TV back.
-- If the switch shows *unavailable*, your firmware doesn't expose `alwaysOn`. Check on the TV with: `luna-send -n 1 -f luna://com.webos.settingsservice/getSystemSettings '{"category":"general","keys":["alwaysOn"]}'`
+- The switch flips LG's own *Always Ready* setting, the same mechanism LG uses for AirPlay and HomeKit while the TV is off.
+- OLED panel maintenance still runs in Active Standby.
+- **Standby power:** around 12 W, against under 1 W when suspended.
+- **Wallpaper:** in *Settings → General → Always Ready* on the TV, choose the option without the background screen, so no static image sits on the OLED panel.
+- **Refresh reboot:** webOS reboots itself after about 24 hours of uptime, at the next switch-off. `power_state` shows `off` for a couple of minutes while it comes back.
+- If the switch shows *unavailable*, your firmware doesn't expose the setting.
 
-**Waking from full suspend:** *Wake* sends Wake-on-LAN. It needs *Settings → General → Devices → External Devices → TV On With Mobile → Turn on via Wi-Fi* (this also covers wired LAN).
+## Security
+
+- **Pairing:** the code proves to both sides that they're talking to each other, without ever being sent. A man in the middle presents a different certificate, so pairing fails.
+- **Afterwards:** mutual TLS 1.3 with both certificates pinned. The TV answers nothing but its health check and pairing to clients that haven't paired.
+- **If the TV is reinstalled,** Home Assistant refuses its new certificate and asks you to pair again. It never trusts a new certificate silently.
+- **Limit what Home Assistant can do on the TV:** keep `allowShell` off, narrow `lunaAllow`, and set `allowFrom` to your Home Assistant host.
+- **Backups:** Home Assistant's client key is stored in its config entries, like tokens for other integrations. If a backup leaks, run `hassbridge unpair --all` on the TV and pair again.
+
+The full protocol and threat model are in the [webos-hassbridge README](https://github.com/synackray/webos-hassbridge#security).
+
+## Troubleshooting
+
+- **`power_state` is `off` and nothing responds:** the TV is suspended. Turn on *Stay awake when off*, or use *Turn on*.
+- **Pairing says it can't reach the TV:** check the service on the TV is running (`/tmp/hassbridge.log` on the TV) and try the IP address instead of the hostname.
+- **Home Assistant asks to pair again:** the TV was reinstalled or Home Assistant was unpaired. Follow the notice; your entities are kept.
+- **Logs:** *Settings → System → Logs*, filtered on `webos_bridge`.
 
 ## Development
 
-The tests run a real Home Assistant core against the real TV service binary, with a fake `luna-send` standing in for the TV. They cover pairing, wrong codes and lockout, unpaired clients, a man-in-the-middle proxy, a fake TV, certificate change and re-pair, revocation, the luna allowlist, every entity, and a pairing test vector shared with the Go implementation.
+The tests run a real Home Assistant against the real TV service binary, with a simulated TV in place of `luna-send`. They cover pairing, wrong codes and lockout, unpaired clients, a man-in-the-middle proxy, a fake TV, certificate changes, revocation, app launching and focus, the media player, and every entity. A shared test vector keeps the pairing proof in step with the Go implementation.
 
-With `webos-hassbridge` checked out next to this repo:
+With `webos-hassbridge` checked out next to this repository:
 
-```sh
+```bash
 make -C ../webos-hassbridge build
 pip install -r requirements_test.txt
 pytest
@@ -115,9 +149,14 @@ Or point `HASSBRIDGE_TEST_BINARY` at any build of the service.
 
 ## Notes
 
-- **Pixel cleaning:** there's no documented luna call that *starts* Pixel Cleaning, so there's no button for it. You can read the counters with `luna_call` on `luna://com.webos.service.oledepl/getPixelRefresherInfoList` (`{"subscribe": false}`).
-- Tested with Home Assistant 2026.2 against a simulated TV. It hasn't yet run on a physical G3.
+- **Pixel cleaning:** there's no documented luna call that starts it, so there's no button for it. You can read its counters with `luna_call` on `luna://com.webos.service.oledepl/getPixelRefresherInfoList` with `{"subscribe": false}`.
+- Service names that differ between webOS releases are tried in order, with a fallback.
+
+## Links
+
+- TV service: <https://github.com/synackray/webos-hassbridge>
+- webOS Homebrew project: <https://www.webosbrew.org>
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).

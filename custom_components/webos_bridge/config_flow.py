@@ -167,7 +167,7 @@ class WebOSBridgeConfigFlow(ConfigFlow, domain=DOMAIN):
                 "host": self._host,
                 "fingerprint": _fp_display(fingerprint(self._tv_der)),
                 "client_name": self._client_name,
-                "displayed": "" if self._pairing.get("displayed", True) else " (the TV could not show it — use the SSH command)",
+                "displayed": "" if self._pairing.get("displayed", True) else " (the TV could not show it, so use the SSH command below)",
             },
         )
 
