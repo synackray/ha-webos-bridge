@@ -101,6 +101,10 @@ class Bridge:
         """The next launch gets pre-empted by app_id ~0.7 s later (like Luma on wake)."""
         (self.tmp / "steal").write_text(app_id)
 
+    def slow_launch(self, seconds: float) -> None:
+        """luna-send takes this long to return from a launch."""
+        (self.tmp / "launch_delay").write_text(str(seconds))
+
     def set_home_app(self, app_id: str) -> None:
         """What Homebrew Channel's home chooser made the home screen."""
         (self.tmp / "homechooser_home").write_text(app_id + "\n")

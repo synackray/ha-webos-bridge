@@ -86,6 +86,9 @@ elif uri.endswith('applicationManager/launch'):
                 thief = open(STEAL).read().strip(); os.remove(STEAL)
                 import subprocess
                 subprocess.Popen(['sh','-c',f'sleep 0.7; printf %s {thief} > {FG}'])
+            delay = os.path.join(os.path.dirname(FG), 'launch_delay')
+            if os.path.exists(delay):  # a slow launch call: the thief wins before it returns
+                time.sleep(float(open(delay).read()))
         out({'returnValue':True})
     else:
         out({'returnValue':False,'errorText':'app not found'})

@@ -459,6 +459,22 @@ async def test_reclaim_home_leaves_other_apps_alone(hass: HomeAssistant, bridge)
     assert _launches(bridge) == ["youtube.leanback.v4"]
 
 
+async def test_displaced_before_launch_returns_still_counts_as_opened(
+    hass: HomeAssistant, bridge
+) -> None:
+    """The app opens and is displaced before the launch call returns (seen on slow CI)."""
+    bridge.slow_launch(1.0)                       # the thief strikes at 0.7 s
+    resp = await _woken_launch(hass, bridge, thief="netflix")
+    assert resp["opened"] is True and resp["displaced_by"] == "netflix"
+
+
+async def test_slow_launch_home_takeover_is_still_reclaimed(hass: HomeAssistant, bridge) -> None:
+    bridge.slow_launch(1.0)
+    resp = await _woken_launch(hass, bridge, thief="com.luma.home")
+    assert resp["opened"] is True and resp["relaunched"] == 1
+    assert bridge.foreground() == "youtube.leanback.v4"
+
+
 async def test_reclaim_any(hass: HomeAssistant, bridge) -> None:
     resp = await _woken_launch(hass, bridge, thief="netflix", reclaim="any")
     assert resp["relaunched"] == 1 and resp["displaced_by"] == ""
