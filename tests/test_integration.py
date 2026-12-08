@@ -613,6 +613,27 @@ async def test_media_player_with_soundbar(hass: HomeAssistant, bridge) -> None:
     assert st.attributes["sound_output"] == "external_arc"
 
 
+# ------------------------------------------------------------ boot environment
+
+
+async def test_works_when_started_with_a_minimal_path(hass: HomeAssistant, bridge) -> None:
+    """Regression: after a TV reboot the boot hook started the service with a
+    PATH lacking /usr/bin, and every luna call failed with
+    'exec: "luna-send": executable file not found in $PATH'."""
+    bridge.stop()
+    bridge.set_power("Active")
+    bridge.start(boot=True)
+    entry = await _pair(hass, bridge)          # pairing toasts go through luna-send
+    ids = _ids(hass, entry)
+    await hass.services.async_call("media_player", "turn_off", {"entity_id": ids["tv"]}, blocking=True)
+    assert bridge.power() == "Active Standby"
+    resp = await hass.services.async_call(       # children get a usable PATH too
+        DOMAIN, "run_command", {"command": "command -v ls"}, blocking=True, return_response=True
+    )
+    assert resp["exit_code"] == 0 and resp["stdout"].strip().endswith("/ls")
+    assert "using " in (bridge.tmp / "bridge.log").read_text()
+
+
 def test_pairing_vector_matches_tv() -> None:
     """Same vector as security_test.go in webos-hassbridge."""
     assert pair_macs(

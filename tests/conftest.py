@@ -61,9 +61,18 @@ class Bridge:
                     FAKE_AUDIO=str(self.tmp / "audio.json"),
                     HASSBRIDGE_HOME_FILE=str(self.tmp / "homechooser_home"))
 
-    def start(self) -> None:
+    def boot_env(self) -> dict:
+        """Like the Homebrew Channel boot hook: a PATH without /usr/bin and no
+        LUNA_SEND. luna-send must then be found by absolute path."""
+        env = self.env()
+        env.pop("LUNA_SEND")
+        env["PATH"] = "/nonexistent"
+        env["HASSBRIDGE_LUNA_CANDIDATES"] = f"/nonexistent/luna-send:{FAKE / 'luna-send'}"
+        return env
+
+    def start(self, boot: bool = False) -> None:
         self.proc = subprocess.Popen(
-            [str(BINARY), "serve"], env=self.env(),
+            [str(BINARY), "serve"], env=self.boot_env() if boot else self.env(),
             stdout=open(self.tmp / "bridge.log", "a"), stderr=subprocess.STDOUT,
         )
         ctx = ssl.create_default_context()
