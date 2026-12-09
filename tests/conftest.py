@@ -23,6 +23,9 @@ BINARY = Path(
 )
 
 
+MAC = "a8:23:fe:12:34:56"  # the fake TV's Ethernet MAC
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     yield
@@ -41,9 +44,23 @@ class Bridge:
         self.state = tmp / "state"
         self.run = tmp / "run"
         self.state.mkdir()
+        self.sysfs = self._fake_sysfs(tmp / "sysroot")
         self.luna_log = tmp / "luna.log"
         self.write_config()
         self.proc: subprocess.Popen | None = None
+
+    @staticmethod
+    def _fake_sysfs(root: Path) -> Path:
+        """The TV's MAC comes from /sys/class/net/eth0, so give it one instead of
+        relying on the test machine's interface names (CI runners vary).
+        /proc and the thermal zones stay real."""
+        net = root / "sys" / "class" / "net" / "eth0"
+        net.mkdir(parents=True)
+        (net / "address").write_text(MAC + "\n")
+        (net / "operstate").write_text("up\n")
+        (root / "proc").symlink_to("/proc")
+        (root / "sys" / "class" / "thermal").symlink_to("/sys/class/thermal")
+        return root
 
     def write_config(self, **overrides) -> None:
         cfg = {"port": self.port, "bind": "127.0.0.1", "allowShell": True,
@@ -59,7 +76,8 @@ class Bridge:
                     FAKE_FG=str(self.tmp / "fg"),
                     FAKE_STEAL=str(self.tmp / "steal"),
                     FAKE_AUDIO=str(self.tmp / "audio.json"),
-                    HASSBRIDGE_HOME_FILE=str(self.tmp / "homechooser_home"))
+                    HASSBRIDGE_HOME_FILE=str(self.tmp / "homechooser_home"),
+                    HASSBRIDGE_SYSFS=str(self.sysfs))
 
     def boot_env(self) -> dict:
         """Like the Homebrew Channel boot hook: a PATH without /usr/bin and no
@@ -71,6 +89,8 @@ class Bridge:
         return env
 
     def start(self, boot: bool = False) -> None:
+        log = self.tmp / "bridge.log"
+        subscribed = log.read_text().count("subscribed foreground-app") if log.exists() else 0
         self.proc = subprocess.Popen(
             [str(BINARY), "serve"], env=self.boot_env() if boot else self.env(),
             stdout=open(self.tmp / "bridge.log", "a"), stderr=subprocess.STDOUT,
@@ -81,10 +101,19 @@ class Bridge:
         for _ in range(50):
             try:
                 urllib.request.urlopen(f"https://127.0.0.1:{self.port}/health", timeout=0.5, context=ctx)
-                return
+                break
             except OSError:
                 time.sleep(0.1)
-        raise RuntimeError("bridge did not start:\n" + (self.tmp / "bridge.log").read_text())
+        else:
+            raise RuntimeError("bridge did not start:\n" + log.read_text())
+        # On a real TV the bridge has been running for a while before anything is
+        # launched. Wait until it follows the foreground app, or a slow CI runner
+        # can launch an app and have it displaced before the bridge is watching.
+        for _ in range(100):
+            if log.read_text().count("subscribed foreground-app") > subscribed:
+                return
+            time.sleep(0.1)
+        raise RuntimeError("bridge never subscribed to the foreground app:\n" + log.read_text())
 
     def stop(self) -> None:
         if self.proc:
