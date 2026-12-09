@@ -8,6 +8,7 @@ from pathlib import Path
 import socket
 import ssl
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -45,6 +46,9 @@ class Bridge:
         self.run = tmp / "run"
         self.state.mkdir()
         self.sysfs = self._fake_sysfs(tmp / "sysroot")
+        # The TV's remote-control (SSAP) gateway: a closed port unless the
+        # gateway fixture starts the fake one.
+        self.ssap = f"ws://127.0.0.1:{_free_port()}"
         self.luna_log = tmp / "luna.log"
         self.write_config()
         self.proc: subprocess.Popen | None = None
@@ -77,7 +81,9 @@ class Bridge:
                     FAKE_STEAL=str(self.tmp / "steal"),
                     FAKE_AUDIO=str(self.tmp / "audio.json"),
                     HASSBRIDGE_HOME_FILE=str(self.tmp / "homechooser_home"),
-                    HASSBRIDGE_SYSFS=str(self.sysfs))
+                    HASSBRIDGE_SYSFS=str(self.sysfs),
+                    HASSBRIDGE_SSAP=self.ssap,
+                    HASSBRIDGE_REMOTE_PROMPT_TIMEOUT="3")
 
     def boot_env(self) -> dict:
         """Like the Homebrew Channel boot hook: a PATH without /usr/bin and no
@@ -168,6 +174,68 @@ class Bridge:
         if not self.luna_log.exists():
             return []
         return [json.loads(l) for l in self.luna_log.read_text().splitlines() if l]
+
+
+class Gateway:
+    """The fake SSAP gateway (tests/fake_tv/ssap_gateway.py)."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.dir = tmp / "ssap"
+        self.dir.mkdir()
+        self.port = _free_port()
+        self.start()
+
+    def start(self) -> None:
+        """(Re)start on the same port, like the TV restarting its gateway."""
+        tmp = self.tmp
+        self.proc = subprocess.Popen(
+            [sys.executable, str(FAKE / "ssap_gateway.py"), str(self.port), str(self.dir)],
+            stdout=open(tmp / "ssap.log", "a"), stderr=subprocess.STDOUT,
+        )
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close()
+                return
+            except OSError:
+                time.sleep(0.1)
+        raise RuntimeError("fake gateway did not start:\n" + (tmp / "ssap.log").read_text())
+
+    def _lines(self, name: str) -> list[str]:
+        p = self.dir / name
+        return p.read_text().splitlines() if p.exists() else []
+
+    def buttons(self) -> list[str]:
+        return self._lines("buttons.log")
+
+    def prompts(self) -> int:
+        return len(self._lines("prompts.log"))
+
+    def registrations(self) -> list[str]:
+        return self._lines("registrations.log")
+
+    def answer_prompt(self, answer: str) -> None:
+        """accept | deny | ignore"""
+        (self.dir / "prompt").write_text(answer)
+
+    def reject_signed(self) -> None:
+        (self.dir / "reject_signed").write_text("1")
+
+    def stop(self) -> None:
+        self.proc.kill()
+        self.proc.wait()
+
+
+@pytest.fixture
+def gateway(bridge, tmp_path):
+    """Start the fake gateway and point the bridge at it. The first address is
+    closed, like a TV whose wss port doesn't answer, so fallback is exercised."""
+    g = Gateway(tmp_path)
+    bridge.stop()
+    bridge.ssap = f"wss://127.0.0.1:{_free_port()},ws://127.0.0.1:{g.port}"
+    bridge.start()
+    yield g
+    g.stop()
 
 
 @pytest.fixture

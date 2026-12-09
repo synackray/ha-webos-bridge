@@ -18,8 +18,6 @@ from .api import BridgeError
 from .coordinator import BridgeConfigEntry
 from .entity import BridgeEntity
 
-ON_STATES = {"Active", "Screen Saver", "Screen Off"}  # Screen Off: picture off, sound on
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -71,12 +69,7 @@ class TVMediaPlayer(BridgeEntity, MediaPlayerEntity):
 
     @property
     def state(self) -> MediaPlayerState:
-        if not self.tv_online:
-            return MediaPlayerState.OFF
-        power = (self._data.get("power") or {}).get("state")
-        if power is None or power in ON_STATES:
-            return MediaPlayerState.ON
-        return MediaPlayerState.OFF
+        return MediaPlayerState.ON if self.tv_on else MediaPlayerState.OFF
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
@@ -84,6 +77,10 @@ class TVMediaPlayer(BridgeEntity, MediaPlayerEntity):
             MediaPlayerEntityFeature.TURN_ON
             | MediaPlayerEntityFeature.TURN_OFF
             | MediaPlayerEntityFeature.SELECT_SOURCE
+            # Playback goes to whatever app is in front, as remote keys.
+            | MediaPlayerEntityFeature.PLAY
+            | MediaPlayerEntityFeature.PAUSE
+            | MediaPlayerEntityFeature.STOP
         )
         if self._audio:
             f |= MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_MUTE
@@ -171,6 +168,28 @@ class TVMediaPlayer(BridgeEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         level = round(volume * (self._audio.get("max") or 100))
         await self._volume("set", "set the volume", level=level)
+
+    # The TV doesn't report whether the app is playing, so play/pause
+    # alternates from the last key this entity sent.
+    _paused = False
+
+    async def async_media_play(self) -> None:
+        await self.coordinator.async_send_keys(["PLAY"])
+        self._paused = False
+
+    async def async_media_pause(self) -> None:
+        await self.coordinator.async_send_keys(["PAUSE"])
+        self._paused = True
+
+    async def async_media_play_pause(self) -> None:
+        if self._paused:
+            await self.async_media_play()
+        else:
+            await self.async_media_pause()
+
+    async def async_media_stop(self) -> None:
+        await self.coordinator.async_send_keys(["STOP"])
+        self._paused = False
 
     async def async_select_source(self, source: str) -> None:
         sources = self._sources()

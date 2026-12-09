@@ -1,0 +1,91 @@
+"""Fake LG second-screen (SSAP) gateway, as the bridge sees it on 127.0.0.1.
+
+Behaviour is driven by files in the state directory, like the fake luna-send:
+  prompt          accept (default) | deny | ignore   answer to the pairing prompt
+  reject_signed   present: refuse the signed manifest (newer firmware)
+Records:
+  prompts.log         one line per pairing prompt shown
+  registrations.log   signed/unsigned, with or without a client key
+  buttons.log         one button name per line, as the input socket got them
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import sys
+
+from aiohttp import WSMsgType, web
+
+STATE = Path(sys.argv[2])
+PORT = int(sys.argv[1])
+KEY = "fake-client-key-0123456789"
+
+
+def flag(name: str, default: str = "") -> str:
+    p = STATE / name
+    return p.read_text().strip() if p.exists() else default
+
+
+def log(name: str, line: str) -> None:
+    with open(STATE / name, "a") as f:
+        f.write(line + "\n")
+
+
+async def main_ws(request: web.Request) -> web.WebSocketResponse:
+    ws = web.WebSocketResponse()
+    await ws.prepare(request)
+    await ws.ping()  # the bridge must answer pings
+    async for msg in ws:
+        if msg.type is not WSMsgType.TEXT:
+            break
+        m = json.loads(msg.data)
+        mid, mtype = m.get("id"), m.get("type")
+        if mtype == "hello":
+            await ws.send_json({"id": mid, "type": "hello", "payload": {"deviceOSReleaseVersion": "8.2.0"}})
+        elif mtype == "register":
+            p = m["payload"]
+            signed = "signatures" in p["manifest"]
+            log("registrations.log", f"{'signed' if signed else 'unsigned'} key={p.get('client-key', '')}")
+            if signed and (STATE / "reject_signed").exists():
+                await ws.send_json({"id": mid, "type": "error", "error": "500 Application error", "payload": {}})
+                continue
+            if p.get("client-key") == KEY:
+                await ws.send_json({"id": mid, "type": "registered", "payload": {"client-key": KEY}})
+                continue
+            log("prompts.log", "prompt")
+            await ws.send_json({"id": mid, "type": "response", "payload": {"pairingType": "PROMPT"}})
+            answer = flag("prompt", "accept")
+            if answer == "ignore":
+                continue
+            await asyncio.sleep(0.5)
+            if answer == "deny":
+                await ws.send_json({"id": mid, "type": "error", "error": "403 User denied access", "payload": {}})
+            else:
+                await ws.send_json({"id": mid, "type": "registered", "payload": {"client-key": KEY}})
+        elif mtype == "request" and m["uri"].endswith("networkinput/getPointerInputSocket"):
+            # Like the real TV: the LAN address, which the bridge must not use.
+            path = f"ws://192.0.2.1:{PORT}/resources/0a1b2c/netinput.pointer.sock"
+            await ws.send_json({"id": mid, "type": "response", "payload": {"returnValue": True, "socketPath": path}})
+        elif mtype == "request":
+            await ws.send_json({"id": mid, "type": "response", "payload": {"returnValue": True}})
+    return ws
+
+
+async def input_ws(request: web.Request) -> web.WebSocketResponse:
+    ws = web.WebSocketResponse()
+    await ws.prepare(request)
+    async for msg in ws:
+        if msg.type is not WSMsgType.TEXT:
+            break
+        fields = dict(l.split(":", 1) for l in msg.data.split("\n") if ":" in l)
+        if fields.get("type") == "button" and msg.data.endswith("\n\n"):
+            log("buttons.log", fields["name"])
+    return ws
+
+
+app = web.Application()
+app.router.add_get("/", main_ws)
+app.router.add_get("/resources/0a1b2c/netinput.pointer.sock", input_ws)
+web.run_app(app, host="127.0.0.1", port=PORT, print=None)

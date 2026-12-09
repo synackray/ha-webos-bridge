@@ -215,6 +215,27 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 out[key] = result[key]
         return out
 
+    async def async_send_keys(self, keys: list[str], delay_secs: float = 0) -> None:
+        """Press remote buttons on the TV, in order."""
+        if not (self.data or {}).get("online"):
+            raise HomeAssistantError("the TV is off; turn it on before sending remote keys")
+        delay_ms = max(0, min(5000, round(delay_secs * 1000)))
+        for i in range(0, len(keys), 50):  # the bridge takes up to 50 per call
+            if i and delay_ms:
+                await asyncio.sleep(delay_ms / 1000)
+            try:
+                await self.client.send_keys(keys[i : i + 50], delay_ms)
+            except BridgeError as err:
+                status = getattr(err, "status", None)
+                if status == 400:
+                    raise ServiceValidationError(str(err)) from err
+                if status == 409:
+                    raise HomeAssistantError(
+                        "the TV asked whether to allow remote control and nobody accepted; "
+                        "accept the prompt on the TV with the remote, then try again"
+                    ) from err
+                raise HomeAssistantError(f"could not send remote keys: {err}") from err
+
     async def async_listen(self) -> None:
         """Consume the push stream forever, reconnecting with backoff."""
         backoff = 2.0

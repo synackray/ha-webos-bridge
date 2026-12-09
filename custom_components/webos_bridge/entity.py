@@ -8,6 +8,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import BridgeConfigEntry, BridgeCoordinator
 
+ON_STATES = {"Active", "Screen Saver", "Screen Off"}  # Screen Off: picture off, sound on
+
 
 def device_info_for(entry: BridgeConfigEntry) -> DeviceInfo:
     info = entry.runtime_data.info
@@ -43,6 +45,13 @@ class BridgeEntity(CoordinatorEntity[BridgeCoordinator]):
     @property
     def tv_online(self) -> bool:
         return bool(self.coordinator.data and self.coordinator.data.get("online"))
+
+    @property
+    def tv_on(self) -> bool:
+        if not self.tv_online:
+            return False
+        power = (self.coordinator.data.get("power") or {}).get("state")
+        return power is None or power in ON_STATES
 
     @property
     def available(self) -> bool:

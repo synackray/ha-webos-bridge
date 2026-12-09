@@ -175,6 +175,16 @@ class BridgeClient:
             timeout=60,
         )
 
+    async def send_keys(self, keys: list[str], delay_ms: int = 0) -> dict[str, Any]:
+        """Press remote buttons. The first press may wait for the TV's
+        one-time remote-control prompt to be accepted (up to 90 s)."""
+        return await self._request(
+            "POST",
+            "/key",
+            json_body={"keys": keys, "delay_ms": delay_ms},
+            timeout=120 + len(keys) * delay_ms / 1000,
+        )
+
     async def reboot(self) -> None:
         await self._request("POST", "/reboot")
 

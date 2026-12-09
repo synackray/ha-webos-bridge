@@ -116,6 +116,11 @@
       "app": {
         "name": "App"
       }
+    },
+    "remote": {
+      "remote": {
+        "name": "Remote"
+      }
     }
   },
   "exceptions": {

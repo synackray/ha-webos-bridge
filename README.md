@@ -5,13 +5,14 @@
 
 Controls and monitors a rooted LG webOS TV from Home Assistant. It talks to the [webos-hassbridge](https://github.com/synackray/webos-hassbridge) service on the TV over mutual TLS 1.3, paired once with a code shown on the TV. There's no MQTT, no broker and no shared password.
 
-It does what HA's built-in **LG webOS TV** integration does (power, volume, inputs, apps), plus what only root can do. The main difference: it can still reach the TV while it's off, so you can turn the TV on straight into an app from a scene or automation.
+It does what HA's built-in **LG webOS TV** integration does (power, volume, inputs, apps, remote buttons), plus what only root can do. The main difference: it can still reach the TV while it's off, so you can turn the TV on straight into an app from a scene or automation.
 
 ## What you get
 
 | Entity                               | What it does                                                                          |
 |--------------------------------------|---------------------------------------------------------------------------------------|
-| `media_player.<tv>`                  | Power, volume, mute, and one source list: HDMI inputs, then apps                       |
+| `media_player.<tv>`                  | Power, volume, mute, play/pause/stop, and one source list: HDMI inputs, then apps      |
+| `remote.<tv>_remote`                 | The remote's buttons: arrows, OK, back, home, menu, playback and more (see below)      |
 | `select.<tv>_app`                    | The app in front. Pick one to open it, turning the TV on first. Works while the TV is off |
 | `button.<tv>_turn_on`                | *Turn on*: wakes the screen from standby, or sends Wake-on-LAN when the TV is fully off |
 | `switch.<tv>_stay_awake_when_off`    | LG's *Always Ready*. Keeps the TV reachable while it's off (see below)                |
@@ -28,6 +29,25 @@ It does what HA's built-in **LG webOS TV** integration does (power, volume, inpu
 | `camera.<tv>_screen`                 | Screenshot of what's on screen. **Off by default.** Protected video shows as black     |
 
 `<tv>` is your TV's name, for example `lg_oled77g36la`.
+
+### Remote buttons
+
+`remote.send_command` presses buttons on the TV, so you can build a remote card or navigate menus from a script:
+
+```yaml
+action: remote.send_command
+target:
+  entity_id: remote.lg_oled77g36la_remote
+data:
+  command: [DOWN, DOWN, OK]
+  delay_secs: 0.3
+```
+
+The button names are LG's own, the same as the built-in LG integration uses: `UP`, `DOWN`, `LEFT`, `RIGHT`, `ENTER` (or `OK`), `BACK`, `EXIT`, `HOME`, `MENU`, `QMENU` (or `SETTINGS`), `INFO`, `PLAY`, `PAUSE`, `STOP`, `REWIND`, `FASTFORWARD`, `VOLUMEUP`, `VOLUMEDOWN`, `MUTE`, the colour buttons, `0` to `9` and a few more. The full list is in the entity's `buttons` attribute. Anything else is refused before it reaches the TV.
+
+**The first button you press makes the TV ask whether to allow remote control.** Accept it with the remote. You only do this once; after that buttons go straight through. Until then the entity's `allowed_on_tv` attribute is `false`. If nobody accepts within 90 seconds, the action fails with a message saying so.
+
+The media player's play, pause and stop send the same buttons to whatever app is in front. The TV doesn't report whether that app is playing, so play/pause alternates based on the last button it sent.
 
 ### Sound through a soundbar
 
@@ -122,6 +142,7 @@ Turn on **Stay awake when off** and the power button parks the TV in **Active St
 - **Afterwards:** mutual TLS 1.3 with both certificates pinned. The TV answers nothing but its health check and pairing to clients that haven't paired.
 - **If the TV is reinstalled,** Home Assistant refuses its new certificate and asks you to pair again. It never trusts a new certificate silently.
 - **Limit what Home Assistant can do on the TV:** keep `allowShell` off, narrow `lunaAllow`, and set `allowFrom` to your Home Assistant host.
+- **Remote buttons:** the TV only takes remote buttons from clients it has allowed, through LG's second-screen service. The TV service connects to that on the TV itself (`127.0.0.1`), never across the network, and keeps the TV's key in its own folder. Removing `/home/root/hassbridge/remote-key.json` on the TV makes it ask again.
 - **Backups:** Home Assistant's client key is stored in its config entries, like tokens for other integrations. If a backup leaks, run `hassbridge unpair --all` on the TV and pair again.
 
 The full protocol and threat model are in the [webos-hassbridge README](https://github.com/synackray/webos-hassbridge#security).
@@ -131,6 +152,7 @@ The full protocol and threat model are in the [webos-hassbridge README](https://
 - **`power_state` is `off` and nothing responds:** the TV is suspended. Turn on *Stay awake when off*, or use *Turn on*.
 - **Pairing says it can't reach the TV:** check the service on the TV is running (`/tmp/hassbridge.log` on the TV) and try the IP address instead of the hostname.
 - **Home Assistant asks to pair again:** the TV was reinstalled or Home Assistant was unpaired. Follow the notice; your entities are kept.
+- **Remote buttons do nothing and the action says nobody accepted:** the TV showed its "allow remote control?" prompt and it timed out or was declined. Press a button again and accept the prompt with the remote.
 - **Logs:** *Settings → System → Logs*, filtered on `webos_bridge`.
 
 ## Development

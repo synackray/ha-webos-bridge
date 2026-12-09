@@ -13,7 +13,7 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PORT, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.webos_bridge.button import _magic_packet
@@ -650,3 +650,108 @@ def test_magic_packet() -> None:
     assert len(pkt) == 102 and pkt[:6] == b"\xff" * 6
 
 
+
+
+# ------------------------------------------------------------- remote keys
+
+
+async def _press(hass, entry, *keys: str, **kw) -> None:
+    await hass.services.async_call(
+        "remote", "send_command",
+        {"entity_id": _ids(hass, entry)["remote"], "command": list(keys), **kw},
+        blocking=True,
+    )
+
+
+async def test_remote_first_key_prompts_once_then_remembers(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    remote = _ids(hass, entry)["remote"]
+    assert hass.states.get(remote).state == "on"
+    assert hass.states.get(remote).attributes["allowed_on_tv"] is False
+
+    await _press(hass, entry, "UP", "ok", "Back")     # aliases and any case
+    assert gateway.buttons() == ["UP", "ENTER", "BACK"]
+    assert gateway.prompts() == 1
+    assert hass.states.get(remote).attributes["allowed_on_tv"] is True
+    key_file = bridge.state / "remote-key.json"
+    assert json.loads(key_file.read_text())["client_key"]
+    assert key_file.stat().st_mode & 0o077 == 0                        # private
+    toasts = [c["payload"]["message"] for c in bridge.luna_calls() if c["uri"].endswith("createToast")]
+    assert any("Accept the prompt" in t for t in toasts)
+
+    bridge.stop()                                      # the key survives a restart
+    bridge.start()
+    coordinator = entry.runtime_data.coordinator
+    await coordinator.async_refresh()                  # drops HA's connection to the old process
+    await coordinator.async_refresh()
+    await _press(hass, entry, "HOME")
+    assert gateway.buttons()[-1] == "HOME"
+    assert gateway.prompts() == 1
+    assert gateway.registrations()[-1].startswith("signed key=fake-client-key")
+
+
+async def test_remote_repeats_with_delay(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    await _press(hass, entry, "RIGHT", "DOWN", num_repeats=2, delay_secs=0.05)
+    assert gateway.buttons() == ["RIGHT", "DOWN", "RIGHT", "DOWN"]
+
+
+async def test_remote_prompt_denied(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    gateway.answer_prompt("deny")
+    with pytest.raises(HomeAssistantError, match="accept the prompt on the TV"):
+        await _press(hass, entry, "UP")
+    assert gateway.buttons() == []
+    assert not (bridge.state / "remote-key.json").exists()
+    gateway.answer_prompt("accept")                    # second try, accepted
+    await _press(hass, entry, "UP")
+    assert gateway.buttons() == ["UP"] and gateway.prompts() == 2
+
+
+async def test_remote_prompt_unanswered(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    gateway.answer_prompt("ignore")                    # nobody at the TV (3 s in tests, 90 s for real)
+    with pytest.raises(HomeAssistantError, match="nobody accepted"):
+        await _press(hass, entry, "UP")
+    assert gateway.buttons() == []
+
+
+async def test_remote_unsigned_registration_fallback(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    gateway.reject_signed()                            # newer firmware
+    await _press(hass, entry, "LEFT")
+    assert gateway.buttons() == ["LEFT"]
+    assert [r.split()[0] for r in gateway.registrations()] == ["signed", "unsigned"]
+
+
+async def test_remote_unknown_button_is_rejected(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    with pytest.raises(ServiceValidationError, match="unknown button"):
+        await _press(hass, entry, "UP", "rm -rf /")
+    assert gateway.buttons() == []                     # nothing sent, not even UP
+    assert gateway.prompts() == 0
+
+
+async def test_remote_reconnects_after_gateway_restart(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    await _press(hass, entry, "UP")
+    gateway.stop()
+    gateway.start()
+    await asyncio.sleep(0.5)
+    await _press(hass, entry, "DOWN")
+    assert gateway.buttons() == ["UP", "DOWN"]
+    assert gateway.prompts() == 1                      # reconnected with the stored key
+
+
+async def test_remote_without_gateway(hass: HomeAssistant, bridge) -> None:
+    entry = await _pair(hass, bridge)
+    with pytest.raises(HomeAssistantError, match="remote-control service"):
+        await _press(hass, entry, "UP")
+
+
+async def test_media_player_playback_keys(hass: HomeAssistant, bridge, gateway) -> None:
+    entry = await _pair(hass, bridge)
+    tv = _ids(hass, entry)["tv"]
+    for service in ("media_pause", "media_play_pause", "media_play_pause", "media_stop"):
+        await hass.services.async_call("media_player", service, {"entity_id": tv}, blocking=True)
+    assert gateway.buttons() == ["PAUSE", "PLAY", "PAUSE", "STOP"]

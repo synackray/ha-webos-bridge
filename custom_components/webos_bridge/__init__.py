@@ -55,6 +55,7 @@ PLATFORMS: list[Platform] = [
     Platform.CAMERA,
     Platform.MEDIA_PLAYER,
     Platform.NOTIFY,
+    Platform.REMOTE,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,

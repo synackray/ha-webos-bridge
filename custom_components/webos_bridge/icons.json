@@ -48,6 +48,11 @@
       "app": {
         "default": "mdi:apps-box"
       }
+    },
+    "remote": {
+      "remote": {
+        "default": "mdi:remote-tv"
+      }
     }
   },
   "services": {
