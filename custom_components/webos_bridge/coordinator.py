@@ -229,11 +229,8 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 status = getattr(err, "status", None)
                 if status == 400:
                     raise ServiceValidationError(str(err)) from err
-                if status == 409:
-                    raise HomeAssistantError(
-                        "the TV asked whether to allow remote control and nobody accepted; "
-                        "accept the prompt on the TV with the remote, then try again"
-                    ) from err
+                if status == 409:  # the TV's own reason, e.g. prompt declined or not answered
+                    raise HomeAssistantError(f"the TV didn't allow remote control: {err}") from err
                 raise HomeAssistantError(f"could not send remote keys: {err}") from err
 
     async def async_listen(self) -> None:

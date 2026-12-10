@@ -218,6 +218,9 @@ class Gateway:
         """accept | deny | ignore"""
         (self.dir / "prompt").write_text(answer)
 
+    def silence(self) -> None:
+        (self.dir / "silent").write_text("1")
+
     def reject_signed(self) -> None:
         (self.dir / "reject_signed").write_text("1")
 

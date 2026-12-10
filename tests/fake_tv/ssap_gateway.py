@@ -3,6 +3,7 @@
 Behaviour is driven by files in the state directory, like the fake luna-send:
   prompt          accept (default) | deny | ignore   answer to the pairing prompt
   reject_signed   present: refuse the signed manifest (newer firmware)
+  silent          present: never answer anything
 Records:
   prompts.log         one line per pairing prompt shown
   registrations.log   signed/unsigned, with or without a client key
@@ -42,8 +43,15 @@ async def main_ws(request: web.Request) -> web.WebSocketResponse:
             break
         m = json.loads(msg.data)
         mid, mtype = m.get("id"), m.get("type")
+        if (STATE / "silent").exists():
+            continue  # a gateway that never answers
         if mtype == "hello":
-            await ws.send_json({"id": mid, "type": "hello", "payload": {"deviceOSReleaseVersion": "8.2.0"}})
+            # As an LG G3 (webOS 23) answers: no id.
+            await ws.send_json({"type": "hello", "payload": {
+                "protocolVersion": 1, "deviceType": "tv", "deviceOS": "webOS",
+                "deviceOSVersion": "4.1.0", "deviceOSReleaseVersion": "8.3.1",
+                "deviceUUID": "0e49a3d3-fe03-3ee7-a2a0-cf22aa2c0a49",
+                "pairingTypes": ["PIN", "PROMPT", "COMBINED"]}})
         elif mtype == "register":
             p = m["payload"]
             signed = "signatures" in p["manifest"]

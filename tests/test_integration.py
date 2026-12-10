@@ -743,6 +743,16 @@ async def test_remote_reconnects_after_gateway_restart(hass: HomeAssistant, brid
     assert gateway.prompts() == 1                      # reconnected with the stored key
 
 
+async def test_remote_gateway_not_answering(hass: HomeAssistant, bridge, gateway) -> None:
+    """Silence isn't blamed on a prompt that was never shown."""
+    entry = await _pair(hass, bridge)
+    gateway.silence()
+    with pytest.raises(HomeAssistantError, match="didn't answer") as err:
+        await _press(hass, entry, "UP")
+    assert "accept" not in str(err.value) and "prompt" not in str(err.value)
+    assert gateway.prompts() == 0
+
+
 async def test_remote_without_gateway(hass: HomeAssistant, bridge) -> None:
     entry = await _pair(hass, bridge)
     with pytest.raises(HomeAssistantError, match="remote-control service"):
