@@ -69,7 +69,17 @@ class TVMediaPlayer(BridgeEntity, MediaPlayerEntity):
 
     @property
     def state(self) -> MediaPlayerState:
-        return MediaPlayerState.ON if self.tv_on else MediaPlayerState.OFF
+        if not self.tv_on:
+            return MediaPlayerState.OFF
+        # webOS's media service knows whether the app in front is playing.
+        media = self._data.get("media") or {}
+        app = (self._data.get("app") or {}).get("id")
+        if media.get("app_id") and media.get("app_id") == app:
+            if media.get("state") == "playing":
+                return MediaPlayerState.PLAYING
+            if media.get("state") == "paused":
+                return MediaPlayerState.PAUSED
+        return MediaPlayerState.ON
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
@@ -169,27 +179,16 @@ class TVMediaPlayer(BridgeEntity, MediaPlayerEntity):
         level = round(volume * (self._audio.get("max") or 100))
         await self._volume("set", "set the volume", level=level)
 
-    # The TV doesn't report whether the app is playing, so play/pause
-    # alternates from the last key this entity sent.
-    _paused = False
-
+    # Playback goes to the app's media session (webOS media controls), which
+    # Disney+, YouTube and the like act on. Play/pause follows the state below.
     async def async_media_play(self) -> None:
-        await self.coordinator.async_send_keys(["PLAY"])
-        self._paused = False
+        await self.coordinator.async_media("play")
 
     async def async_media_pause(self) -> None:
-        await self.coordinator.async_send_keys(["PAUSE"])
-        self._paused = True
-
-    async def async_media_play_pause(self) -> None:
-        if self._paused:
-            await self.async_media_play()
-        else:
-            await self.async_media_pause()
+        await self.coordinator.async_media("pause")
 
     async def async_media_stop(self) -> None:
-        await self.coordinator.async_send_keys(["STOP"])
-        self._paused = False
+        await self.coordinator.async_media("stop")
 
     async def async_select_source(self, source: str) -> None:
         sources = self._sources()

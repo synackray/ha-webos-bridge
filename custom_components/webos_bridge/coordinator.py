@@ -86,7 +86,7 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._push_seq != seq_at_start and self.data:
             # An event arrived while this poll was in flight: it's newer than
             # the poll's snapshot, so keep the pushed power/app state.
-            for key in ("power", "app"):
+            for key in ("power", "app", "media"):
                 if key in self.data:
                     state[key] = self.data[key]
         came_online = self._was_online is not True
@@ -233,6 +233,17 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     raise HomeAssistantError(f"the TV didn't allow remote control: {err}") from err
                 raise HomeAssistantError(f"could not send remote keys: {err}") from err
 
+    async def async_media(self, action: str) -> None:
+        """Play, pause or stop the app in front, through webOS's media controls."""
+        if not (self.data or {}).get("online"):
+            raise HomeAssistantError("the TV is off")
+        try:
+            await self.client.media(action)
+        except BridgeError as err:
+            if getattr(err, "status", None) == 409:
+                raise HomeAssistantError(f"the TV didn't allow remote control: {err}") from err
+            raise HomeAssistantError(f"could not {action} on the TV: {err}") from err
+
     async def async_listen(self) -> None:
         """Consume the push stream forever, reconnecting with backoff."""
         backoff = 2.0
@@ -271,6 +282,10 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if key in event and event[key] is not None and data.get(key) != event[key]:
                 data[key] = event[key]
                 changed = True
+        # media is None when nothing is playing, so None is a real update here.
+        if "media" in event and data.get("media") != event["media"]:
+            data["media"] = event["media"]
+            changed = True
         if not data.get("online"):
             data["online"] = True
             changed = True

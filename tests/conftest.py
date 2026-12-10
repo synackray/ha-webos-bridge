@@ -80,6 +80,7 @@ class Bridge:
                     FAKE_FG=str(self.tmp / "fg"),
                     FAKE_STEAL=str(self.tmp / "steal"),
                     FAKE_AUDIO=str(self.tmp / "audio.json"),
+                    FAKE_MEDIA=str(self.tmp / "media.json"),
                     HASSBRIDGE_HOME_FILE=str(self.tmp / "homechooser_home"),
                     HASSBRIDGE_SYSFS=str(self.sysfs),
                     HASSBRIDGE_SSAP=self.ssap,
@@ -138,6 +139,14 @@ class Bridge:
     def set_foreground(self, app_id: str) -> None:
         (self.tmp / "fg").write_text(app_id)
 
+    def set_media(self, *items: tuple[str, str]) -> None:
+        """What webOS's media service reports: (app_id, playState) pairs."""
+        (self.tmp / "media.json").write_text(json.dumps([{"appId": a, "playState": p} for a, p in items]))
+
+    def media(self) -> list[dict]:
+        p = self.tmp / "media.json"
+        return json.loads(p.read_text()) if p.exists() else []
+
     def foreground(self) -> str:
         return (self.tmp / "fg").read_text().strip()
 
@@ -181,6 +190,7 @@ class Gateway:
 
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
+        self.media_file = tmp / "media.json"  # the fake TV's media state (Bridge.set_media)
         self.dir = tmp / "ssap"
         self.dir.mkdir()
         self.port = _free_port()
@@ -190,7 +200,7 @@ class Gateway:
         """(Re)start on the same port, like the TV restarting its gateway."""
         tmp = self.tmp
         self.proc = subprocess.Popen(
-            [sys.executable, str(FAKE / "ssap_gateway.py"), str(self.port), str(self.dir)],
+            [sys.executable, str(FAKE / "ssap_gateway.py"), str(self.port), str(self.dir), str(self.media_file)],
             stdout=open(tmp / "ssap.log", "a"), stderr=subprocess.STDOUT,
         )
         for _ in range(100):
@@ -205,14 +215,27 @@ class Gateway:
         p = self.dir / name
         return p.read_text().splitlines() if p.exists() else []
 
-    def buttons(self) -> list[str]:
-        return self._lines("buttons.log")
+    def _settled(self, name: str, expect: list[str] | None) -> list[str]:
+        """The gateway logs from its own process a moment after the bridge
+        returns, so wait (up to 3 s) for the expected entries."""
+        for _ in range(30):
+            got = self._lines(name)
+            if expect is None or got == expect:
+                return got
+            time.sleep(0.1)
+        return got
+
+    def buttons(self, expect: list[str] | None = None) -> list[str]:
+        return self._settled("buttons.log", expect)
 
     def prompts(self) -> int:
         return len(self._lines("prompts.log"))
 
     def registrations(self) -> list[str]:
         return self._lines("registrations.log")
+
+    def media_controls(self, expect: list[str] | None = None) -> list[str]:
+        return self._settled("media.log", expect)
 
     def answer_prompt(self, answer: str) -> None:
         """accept | deny | ignore"""

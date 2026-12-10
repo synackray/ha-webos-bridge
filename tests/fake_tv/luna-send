@@ -92,6 +92,23 @@ elif uri.endswith('applicationManager/launch'):
         out({'returnValue':True})
     else:
         out({'returnValue':False,'errorText':'app not found'})
+elif uri == 'luna://com.webos.media/getForegroundAppInfo':
+    # Media play state, as a G3 reports it. FAKE_MEDIA holds a JSON list of
+    # {"appId","playState"}; missing file: no media.
+    MEDIA = os.environ.get('FAKE_MEDIA')
+    def media():
+        items = json.load(open(MEDIA)) if MEDIA and os.path.exists(MEDIA) else []
+        return [{'appId': m['appId'], 'playState': m['playState'], 'type': 'media',
+                 'mediaId': '_fake' + str(i), 'windowId': '_Window_Id_1'} for i, m in enumerate(items)]
+    if not interactive:
+        out({'subscribed':False,'returnValue':True,'foregroundAppInfo':media()}); sys.exit(0)
+    out({'subscribed':True,'returnValue':True,'foregroundAppInfo':media()})
+    last = media()
+    while True:
+        time.sleep(0.1)
+        cur = media()
+        if cur != last:
+            out({'subscribed':True,'returnValue':True,'foregroundAppInfo':cur}); last = cur
 elif uri == 'luna://com.webos.applicationManager/getForegroundAppInfo':
     out({'returnValue':False,'errorText':'Unknown method'})   # force fallback uri
 elif uri.endswith('getForegroundAppInfo') and fg_mode():

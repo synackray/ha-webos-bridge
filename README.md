@@ -11,7 +11,7 @@ It does what HA's built-in **LG webOS TV** integration does (power, volume, inpu
 
 | Entity                               | What it does                                                                          |
 |--------------------------------------|---------------------------------------------------------------------------------------|
-| `media_player.<tv>`                  | Power, volume, mute, play/pause/stop, and one source list: HDMI inputs, then apps      |
+| `media_player.<tv>`                  | Power, volume, mute, and one source list: HDMI inputs, then apps. Shows *Playing* or *Paused* for the app in front, with play, pause and stop |
 | `remote.<tv>_remote`                 | The remote's buttons: arrows, OK, back, home, menu, playback and more (see below)      |
 | `select.<tv>_app`                    | The app in front. Pick one to open it, turning the TV on first. Works while the TV is off |
 | `button.<tv>_turn_on`                | *Turn on*: wakes the screen from standby, or sends Wake-on-LAN when the TV is fully off |
@@ -47,7 +47,9 @@ The button names are LG's own, the same as the built-in LG integration uses: `UP
 
 **The first button you press makes the TV ask whether to allow remote control.** Accept it with the remote. You only do this once; after that buttons go straight through. Until then the entity's `allowed_on_tv` attribute is `false`. If nobody accepts within 90 seconds, the action fails with a message saying so.
 
-The media player's play, pause and stop send the same buttons to whatever app is in front. The TV doesn't report whether that app is playing, so play/pause alternates based on the last button it sent.
+### Play, pause and stop
+
+The media player shows whether the app in front is playing or paused, as webOS reports it, and updates straight away. Its play, pause and stop go through webOS's media controls rather than the `PLAY` and `PAUSE` buttons, because apps such as Disney+ ignore those buttons. They use the same one-time permission as the remote buttons. Apps that don't report a play state (some games and the home screen) show as *On*.
 
 ### Sound through a soundbar
 

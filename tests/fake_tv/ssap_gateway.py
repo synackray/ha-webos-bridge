@@ -8,6 +8,7 @@ Records:
   prompts.log         one line per pairing prompt shown
   registrations.log   signed/unsigned, with or without a client key
   buttons.log         one button name per line, as the input socket got them
+  media.log           one media.controls action per line
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from aiohttp import WSMsgType, web
 
 STATE = Path(sys.argv[2])
 PORT = int(sys.argv[1])
+MEDIA = Path(sys.argv[3]) if len(sys.argv) > 3 else None  # the fake TV's media state
 KEY = "fake-client-key-0123456789"
 
 
@@ -76,6 +78,15 @@ async def main_ws(request: web.Request) -> web.WebSocketResponse:
             # Like the real TV: the LAN address, which the bridge must not use.
             path = f"ws://192.0.2.1:{PORT}/resources/0a1b2c/netinput.pointer.sock"
             await ws.send_json({"id": mid, "type": "response", "payload": {"returnValue": True, "socketPath": path}})
+        elif mtype == "request" and "/media.controls/" in m["uri"]:
+            action = m["uri"].rsplit("/", 1)[1]
+            log("media.log", action)
+            # Like an app with a media session: play and pause change its state.
+            if MEDIA and MEDIA.exists() and action in ("play", "pause", "stop"):
+                items = json.loads(MEDIA.read_text())
+                new = {"play": "playing", "pause": "paused", "stop": "stopped"}[action]
+                MEDIA.write_text(json.dumps([dict(i, playState=new) for i in items]))
+            await ws.send_json({"id": mid, "type": "response", "payload": {"returnValue": True}})
         elif mtype == "request":
             await ws.send_json({"id": mid, "type": "response", "payload": {"returnValue": True}})
     return ws

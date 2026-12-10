@@ -143,6 +143,10 @@ class BridgeClient:
     async def get_inputs(self) -> list[dict[str, Any]]:
         return (await self._request("GET", "/inputs"))["inputs"]
 
+    async def media(self, action: str) -> None:
+        """play | pause | stop | rewind | fastForward, through webOS's media controls."""
+        await self._request("POST", "/media", json_body={"action": action}, timeout=120)
+
     async def power_off(self) -> None:
         await self._request("POST", "/power-off")
 

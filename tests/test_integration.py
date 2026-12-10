@@ -670,7 +670,7 @@ async def test_remote_first_key_prompts_once_then_remembers(hass: HomeAssistant,
     assert hass.states.get(remote).attributes["allowed_on_tv"] is False
 
     await _press(hass, entry, "UP", "ok", "Back")     # aliases and any case
-    assert gateway.buttons() == ["UP", "ENTER", "BACK"]
+    assert gateway.buttons(["UP", "ENTER", "BACK"]) == ["UP", "ENTER", "BACK"]
     assert gateway.prompts() == 1
     assert hass.states.get(remote).attributes["allowed_on_tv"] is True
     key_file = bridge.state / "remote-key.json"
@@ -685,7 +685,7 @@ async def test_remote_first_key_prompts_once_then_remembers(hass: HomeAssistant,
     await coordinator.async_refresh()                  # drops HA's connection to the old process
     await coordinator.async_refresh()
     await _press(hass, entry, "HOME")
-    assert gateway.buttons()[-1] == "HOME"
+    assert gateway.buttons(["UP", "ENTER", "BACK", "HOME"]) == ["UP", "ENTER", "BACK", "HOME"]
     assert gateway.prompts() == 1
     assert gateway.registrations()[-1].startswith("signed key=fake-client-key")
 
@@ -693,7 +693,7 @@ async def test_remote_first_key_prompts_once_then_remembers(hass: HomeAssistant,
 async def test_remote_repeats_with_delay(hass: HomeAssistant, bridge, gateway) -> None:
     entry = await _pair(hass, bridge)
     await _press(hass, entry, "RIGHT", "DOWN", num_repeats=2, delay_secs=0.05)
-    assert gateway.buttons() == ["RIGHT", "DOWN", "RIGHT", "DOWN"]
+    assert gateway.buttons(["RIGHT", "DOWN", "RIGHT", "DOWN"]) == ["RIGHT", "DOWN", "RIGHT", "DOWN"]
 
 
 async def test_remote_prompt_denied(hass: HomeAssistant, bridge, gateway) -> None:
@@ -705,7 +705,7 @@ async def test_remote_prompt_denied(hass: HomeAssistant, bridge, gateway) -> Non
     assert not (bridge.state / "remote-key.json").exists()
     gateway.answer_prompt("accept")                    # second try, accepted
     await _press(hass, entry, "UP")
-    assert gateway.buttons() == ["UP"] and gateway.prompts() == 2
+    assert gateway.buttons(["UP"]) == ["UP"] and gateway.prompts() == 2
 
 
 async def test_remote_prompt_unanswered(hass: HomeAssistant, bridge, gateway) -> None:
@@ -720,7 +720,7 @@ async def test_remote_unsigned_registration_fallback(hass: HomeAssistant, bridge
     entry = await _pair(hass, bridge)
     gateway.reject_signed()                            # newer firmware
     await _press(hass, entry, "LEFT")
-    assert gateway.buttons() == ["LEFT"]
+    assert gateway.buttons(["LEFT"]) == ["LEFT"]
     assert [r.split()[0] for r in gateway.registrations()] == ["signed", "unsigned"]
 
 
@@ -739,7 +739,7 @@ async def test_remote_reconnects_after_gateway_restart(hass: HomeAssistant, brid
     gateway.start()
     await asyncio.sleep(0.5)
     await _press(hass, entry, "DOWN")
-    assert gateway.buttons() == ["UP", "DOWN"]
+    assert gateway.buttons(["UP", "DOWN"]) == ["UP", "DOWN"]
     assert gateway.prompts() == 1                      # reconnected with the stored key
 
 
@@ -759,9 +759,51 @@ async def test_remote_without_gateway(hass: HomeAssistant, bridge) -> None:
         await _press(hass, entry, "UP")
 
 
-async def test_media_player_playback_keys(hass: HomeAssistant, bridge, gateway) -> None:
+async def _watching(hass, bridge, app: str, play_state: str):
+    """TV on, `app` in front, its video in `play_state`."""
+    bridge.stop()
+    bridge.set_power("Active")
+    bridge.set_foreground(app)
+    bridge.set_media((app, play_state))
+    bridge.start()
     entry = await _pair(hass, bridge)
-    tv = _ids(hass, entry)["tv"]
-    for service in ("media_pause", "media_play_pause", "media_play_pause", "media_stop"):
-        await hass.services.async_call("media_player", service, {"entity_id": tv}, blocking=True)
-    assert gateway.buttons() == ["PAUSE", "PLAY", "PAUSE", "STOP"]
+    return entry, _ids(hass, entry)["tv"]
+
+
+async def test_media_player_shows_play_state(hass: HomeAssistant, bridge) -> None:
+    entry, tv = await _watching(hass, bridge, "youtube.leanback.v4", "playing")
+    await _wait_for(hass, tv, "playing")
+    bridge.set_media(("youtube.leanback.v4", "paused"))     # pushed, not polled
+    await _wait_for(hass, tv, "paused")
+    bridge.set_media(("netflix", "playing"))                # media from an app not in front
+    await _wait_for(hass, tv, "on")
+    bridge.set_media()                                      # nothing playing
+    await _wait_for(hass, tv, "on")
+    bridge.set_media(("youtube.leanback.v4", "playing"))
+    await _wait_for(hass, tv, "playing")
+
+
+async def test_media_player_play_pause_uses_media_controls(hass: HomeAssistant, bridge, gateway) -> None:
+    entry, tv = await _watching(hass, bridge, "com.disney.disneyplus-prod", "playing")
+    await _wait_for(hass, tv, "playing")
+    await _press(hass, entry, "UP")                         # keys and media share one session
+
+    async def toggle():
+        await hass.services.async_call("media_player", "media_play_pause", {"entity_id": tv}, blocking=True)
+
+    await toggle()                                          # playing -> pause
+    await _wait_for(hass, tv, "paused")
+    await toggle()                                          # paused -> play
+    await _wait_for(hass, tv, "playing")
+    await hass.services.async_call("media_player", "media_stop", {"entity_id": tv}, blocking=True)
+    assert gateway.media_controls(["pause", "play", "stop"]) == ["pause", "play", "stop"]
+    assert gateway.buttons(["UP"]) == ["UP"]                      # no PLAY/PAUSE buttons any more
+    await _press(hass, entry, "DOWN")                       # and keys still work afterwards
+    assert gateway.buttons(["UP", "DOWN"]) == ["UP", "DOWN"]
+
+
+async def test_media_controls_pair_first_if_needed(hass: HomeAssistant, bridge, gateway) -> None:
+    entry, tv = await _watching(hass, bridge, "youtube.leanback.v4", "paused")
+    await hass.services.async_call("media_player", "media_play", {"entity_id": tv}, blocking=True)
+    assert gateway.prompts() == 1 and gateway.media_controls(["play"]) == ["play"]
+    await _wait_for(hass, tv, "playing")
