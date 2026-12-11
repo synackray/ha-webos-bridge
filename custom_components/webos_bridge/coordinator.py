@@ -18,7 +18,14 @@ from homeassistant.exceptions import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import BridgeAuthError, BridgeClient, BridgeConnectionError, BridgeError
-from .const import CONF_RECLAIM, DEFAULT_RECLAIM, DOMAIN, SSE_MAX_BACKOFF
+from .const import (
+    CONF_RECLAIM,
+    DEFAULT_RECLAIM,
+    DOMAIN,
+    HOMEBREW_INSTALL_TIMEOUT,
+    HOMEBREW_REFRESH,
+    SSE_MAX_BACKOFF,
+)
 from .wol import send_wol, tv_macs
 
 APPS_REFRESH = timedelta(minutes=30)
@@ -69,6 +76,10 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._push_seq = 0  # bumped by every pushed event
         self._apps_fetched: float = 0.0
         self._apps_unsupported = False
+        # Homebrew apps on the TV and their updates (kept while the TV is off).
+        self.homebrew: dict[str, Any] = {}
+        self._homebrew_fetched: float = 0.0
+        self._homebrew_unsupported = False
 
     async def _async_update_data(self) -> dict[str, Any]:
         seq_at_start = self._push_seq
@@ -93,7 +104,53 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._was_online = True
         if came_online or self.hass.loop.time() - self._apps_fetched > APPS_REFRESH.total_seconds():
             await self.async_refresh_apps()
+        if came_online or self.hass.loop.time() - self._homebrew_fetched > HOMEBREW_REFRESH.total_seconds():
+            await self.async_refresh_homebrew()
         return {**state, "online": True}
+
+    async def async_refresh_homebrew(self, check: bool = False) -> None:
+        """Fetch Homebrew apps and available updates (the TV checks its repositories itself)."""
+        if self._homebrew_unsupported:
+            return
+        try:
+            self.homebrew = await self.client.get_homebrew(check)
+            self._homebrew_fetched = self.hass.loop.time()
+        except BridgeAuthError:
+            return
+        except BridgeError as err:
+            if getattr(err, "status", None) == 404:
+                _LOGGER.info("The TV service is older than 1.5.0: no Homebrew updates until it's updated")
+                self._homebrew_unsupported = True
+            else:
+                _LOGGER.debug("Could not read Homebrew apps: %s", err)
+            return
+        self.async_update_listeners()
+
+    def homebrew_app(self, app_id: str) -> dict[str, Any] | None:
+        return next((a for a in self.homebrew.get("apps") or [] if a.get("id") == app_id), None)
+
+    async def async_homebrew_update(self, app_id: str, force: bool = False) -> None:
+        """Update a Homebrew app and wait until it's installed (or fails)."""
+        if not (self.data or {}).get("online"):
+            raise HomeAssistantError("the TV is off")
+        try:
+            await self.client.update_homebrew(app_id, force)
+        except BridgeError as err:
+            raise HomeAssistantError(f"could not update {app_id}: {err}") from err
+        app = self.homebrew_app(app_id)
+        if app is not None:
+            app["installing"] = {"status": "Starting…", "done": False}
+            self.async_update_listeners()
+        deadline = self.hass.loop.time() + HOMEBREW_INSTALL_TIMEOUT.total_seconds()
+        while self.hass.loop.time() < deadline:
+            await asyncio.sleep(2)
+            await self.async_refresh_homebrew()
+            st = (self.homebrew_app(app_id) or {}).get("installing") or {}
+            if st.get("done"):
+                if st.get("error"):
+                    raise HomeAssistantError(f"{app_id} didn't update: {st['error']}")
+                return
+        raise HomeAssistantError(f"{app_id} is still updating; check the TV")
 
     async def async_refresh_apps(self) -> None:
         """Fetch the TV's visible apps (kept while the TV is off)."""
@@ -282,6 +339,13 @@ class BridgeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if key in event and event[key] is not None and data.get(key) != event[key]:
                 data[key] = event[key]
                 changed = True
+        if isinstance(event.get("homebrew"), dict):  # install progress
+            app = self.homebrew_app(event["homebrew"].get("id"))
+            if app is not None:
+                app["installing"] = event["homebrew"].get("installing")
+                self.async_update_listeners()
+        if "homebrew_checked" in event:  # the TV finished checking its repositories
+            self.hass.async_create_task(self.async_refresh_homebrew())
         # media is None when nothing is playing, so None is a real update here.
         if "media" in event and data.get("media") != event["media"]:
             data["media"] = event["media"]

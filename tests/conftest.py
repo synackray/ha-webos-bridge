@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import http.server
+import threading
 import json
 import os
 from pathlib import Path
@@ -68,7 +72,8 @@ class Bridge:
 
     def write_config(self, **overrides) -> None:
         cfg = {"port": self.port, "bind": "127.0.0.1", "allowShell": True,
-               "storagePath": "/", "lunaAllow": ["*"]}
+               "storagePath": "/", "lunaAllow": ["*"],
+               "homebrewRepos": []}  # no update checks (never the real internet) unless a test asks
         cfg.update(overrides)
         (self.state / "config.json").write_text(json.dumps(cfg))
 
@@ -81,6 +86,10 @@ class Bridge:
                     FAKE_STEAL=str(self.tmp / "steal"),
                     FAKE_AUDIO=str(self.tmp / "audio.json"),
                     FAKE_MEDIA=str(self.tmp / "media.json"),
+                    HASSBRIDGE_HB_APPS=str(self.tmp / "hb_apps"),
+                    HASSBRIDGE_HB_START_DELAY="0", HASSBRIDGE_HB_RECHECK="0",
+                    FAKE_HB_REPO=str(self.tmp / "repo" / "apps.json"),
+                    FAKE_HB_MODE=str(self.tmp / "hb_mode"),
                     HASSBRIDGE_HOME_FILE=str(self.tmp / "homechooser_home"),
                     HASSBRIDGE_SYSFS=str(self.sysfs),
                     HASSBRIDGE_SSAP=self.ssap,
@@ -183,6 +192,71 @@ class Bridge:
         if not self.luna_log.exists():
             return []
         return [json.loads(l) for l in self.luna_log.read_text().splitlines() if l]
+
+
+class Repo:
+    """A fake Homebrew repository (webosbrew's JSON format) and the TV's
+    installed Homebrew apps."""
+
+    def __init__(self, bridge: "Bridge") -> None:
+        self.bridge = bridge
+        self.dir = bridge.tmp / "repo"
+        self.dir.mkdir(exist_ok=True)
+        self.apps_dir = bridge.tmp / "hb_apps"
+        self.apps_dir.mkdir(exist_ok=True)
+        self.packages: dict[str, dict] = {}
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(self.dir))
+        handler.log_message = lambda *a: None
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/apps.json"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self._write()
+
+    def install_app(self, app_id: str, version: str, title: str | None = None) -> None:
+        """An app already on the TV."""
+        d = self.apps_dir / app_id
+        d.mkdir(exist_ok=True)
+        (d / "appinfo.json").write_text(json.dumps({"id": app_id, "title": title or app_id, "version": version}))
+
+    def installed_version(self, app_id: str) -> str:
+        return json.loads((self.apps_dir / app_id / "appinfo.json").read_text())["version"]
+
+    def publish(self, app_id: str, version: str, title: str | None = None, bad_hash: bool = False) -> None:
+        """A release in the repository. bad_hash: the download won't match the published hash."""
+        sha = hashlib.sha256(f"{app_id}-{version}".encode()).hexdigest()
+        manifest = {"id": app_id, "version": version, "title": title or app_id,
+                    "sourceUrl": f"https://github.com/example/{app_id}",
+                    "ipkUrl": f"https://github.com/example/{app_id}/releases/download/{version}/{app_id}.ipk",
+                    "ipkHash": {"sha256": sha}, "ipkSize": 123456}
+        if bad_hash:
+            manifest["realSha256"] = "0" * 64
+        self.packages[app_id] = {"id": app_id, "title": title or app_id,
+                                 "iconUri": f"https://example.org/{app_id}.png", "manifest": manifest}
+        self._write()
+
+    def mode(self, mode: str) -> None:
+        """ok | slow | stall | noop, for the fake Homebrew Channel install."""
+        (self.bridge.tmp / "hb_mode").write_text(mode)
+
+    def _write(self) -> None:
+        (self.dir / "apps.json").write_text(json.dumps({"paging": {}, "packages": list(self.packages.values())}))
+
+    def installs(self) -> list[dict]:
+        return [c["payload"] for c in self.bridge.luna_calls() if c["uri"].endswith("hbchannel.service/install")]
+
+    def stop(self) -> None:
+        self.server.shutdown()
+
+
+@pytest.fixture
+def repo(bridge):
+    """The fake repository, with the bridge checking it."""
+    r = Repo(bridge)
+    bridge.stop()
+    bridge.write_config(homebrewRepos=[r.url])
+    bridge.start()
+    yield r
+    r.stop()
 
 
 class Gateway:

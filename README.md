@@ -27,6 +27,7 @@ It does what HA's built-in **LG webOS TV** integration does (power, volume, inpu
 | `button.<tv>_reboot`                 | Reboots the TV                                                                         |
 | `notify.<tv>_toast`                  | Shows a message on the TV, with `notify.send_message`                                  |
 | `camera.<tv>_screen`                 | Screenshot of what's on screen. **Off by default.** Protected video shows as black     |
+| `update.<tv>_<app>`                  | One per Homebrew app, with an Install button when the repository has a newer version (see below) |
 
 `<tv>` is your TV's name, for example `lg_oled77g36la`.
 
@@ -65,6 +66,16 @@ The button names are LG's own, the same as the built-in LG integration uses: `UP
 ### Play, pause and stop
 
 The media player shows whether the app in front is playing or paused, as webOS reports it, and updates straight away. Its play, pause and stop go through webOS's media controls rather than the `PLAY` and `PAUSE` buttons, because apps such as Disney+ ignore those buttons. They use the same one-time permission as the remote buttons. Apps that don't report a play state (some games and the home screen) show as *On*.
+
+### Homebrew app updates
+
+Each Homebrew app on the TV shows up as an update, under *Settings → Updates* alongside everything else. When the Homebrew repository has a newer version, press **Install** and you can follow the download and install progress there.
+
+The TV checks the repository every six hours. Pressing *Check for updates* in Home Assistant asks it to check sooner. Installs go through the Homebrew Channel itself, which checks every download against the repository's SHA-256 before installing, and the app that's open on the TV is never replaced mid-use.
+
+To keep apps up to date without thinking about it, turn on *Install Homebrew app updates automatically* in the options. Every night at 03:30 it installs any waiting updates one at a time, but only if the TV isn't being watched. You can also call `update.install` from your own automations.
+
+This needs the TV service 1.5.0 or newer.
 
 ### Sound through a soundbar
 
@@ -137,6 +148,8 @@ Under *Settings → Devices & services → webOS Bridge → Configure*:
 |--------------------------------|-----------------------|----------------------------------------------------------------------|
 | Polling interval               | 15 s                  | How often stats refresh. Power and app changes are instant regardless |
 | Reclaim focus after waking     | From the home screen only | What happens when something takes over right after the TV wakes into an app |
+| Tapping the TV opens the remote | On                   | Opening the TV's details shows the remote instead (see *Remote card*) |
+| Install Homebrew app updates automatically | Off       | Installs waiting Homebrew updates at 03:30 when the TV isn't in use |
 
 Some home screens reopen themselves a moment after the TV wakes, which can push the app you asked for into the background. LG's own home screen does this, and so do custom home screens such as Luma. **From the home screen only** opens your app again in that case but leaves you alone if you pick another app yourself. **From any app** always opens it again, and **Off** never does.
 

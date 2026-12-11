@@ -137,6 +137,15 @@ class BridgeClient:
     async def set_keep_awake(self, enabled: bool) -> dict[str, Any]:
         return await self._request("POST", "/keep-awake", json_body={"enabled": enabled})
 
+    async def get_homebrew(self, check: bool = False) -> dict[str, Any]:
+        """Installed Homebrew apps and what the repositories offer.
+        check=True asks the TV to check the repositories now."""
+        return await self._request("GET", "/homebrew?check=1" if check else "/homebrew")
+
+    async def update_homebrew(self, app_id: str, force: bool = False) -> dict[str, Any]:
+        """Start updating a Homebrew app; progress arrives through get_homebrew/events."""
+        return await self._request("POST", "/homebrew/update", json_body={"id": app_id, "force": force})
+
     async def get_apps(self) -> list[dict[str, str]]:
         return (await self._request("GET", "/apps"))["apps"]
 

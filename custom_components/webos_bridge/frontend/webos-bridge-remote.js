@@ -17,7 +17,7 @@
  * Served by the integration itself: no dashboard resource needed.
  */
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 const DOMAIN = "webos_bridge";
 const REPEAT_DELAY = 400; // ms before a held button starts repeating
 const REPEAT_EVERY = 180; // ms between repeats

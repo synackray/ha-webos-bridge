@@ -92,6 +92,31 @@ elif uri.endswith('applicationManager/launch'):
         out({'returnValue':True})
     else:
         out({'returnValue':False,'errorText':'app not found'})
+elif uri == 'luna://org.webosbrew.hbchannel.service/install':
+    # Like the Homebrew Channel's install service: download, check the hash the
+    # caller gives against the package, install, report progress as it goes.
+    # FAKE_HB_REPO: the repository JSON (to find the package);
+    # FAKE_HB_MODE: ok (default) | slow | stall | noop (finishes, version unchanged).
+    repo = json.load(open(os.environ['FAKE_HB_REPO']))
+    pkg = next((p for p in repo['packages'] if p['manifest']['ipkUrl'] == payload.get('ipkUrl')), None)
+    mode = open(os.environ['FAKE_HB_MODE']).read().strip() if os.path.exists(os.environ.get('FAKE_HB_MODE', '')) else 'ok'
+    pause = 0.4 if mode == 'slow' else 0.05
+    out({'statusText': 'Downloading…', 'returnValue': True})
+    for pct in (25, 50, 75, 100):
+        time.sleep(pause); out({'statusText': 'Downloading…', 'progress': pct, 'returnValue': True})
+    if pkg is None:
+        out({'returnValue': False, 'errorText': 'Not Found'}); sys.exit(0)
+    out({'statusText': 'Verifying…', 'returnValue': True})
+    real = pkg['manifest'].get('realSha256', pkg['manifest']['ipkHash']['sha256'])  # what the file really hashes to
+    if payload.get('ipkHash') != real:
+        out({'returnValue': False, 'errorText': f"Invalid file checksum ({payload.get('ipkHash')} expected, got {real}"}); sys.exit(0)
+    if mode == 'stall':
+        time.sleep(3600)
+    out({'statusText': 'Installing…', 'returnValue': True}); time.sleep(pause)
+    if mode != 'noop':
+        info = os.path.join(os.environ['HASSBRIDGE_HB_APPS'], pkg['manifest']['id'], 'appinfo.json')
+        d = json.load(open(info)); d['version'] = pkg['manifest']['version']; json.dump(d, open(info, 'w'))
+    out({'statusText': 'Finished.', 'finished': True, 'returnValue': True})
 elif uri == 'luna://com.webos.media/getForegroundAppInfo':
     # Media play state, as a G3 reports it. FAKE_MEDIA holds a JSON list of
     # {"appId","playState"}; missing file: no media.

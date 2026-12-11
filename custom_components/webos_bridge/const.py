@@ -22,6 +22,12 @@ CONF_RECLAIM: Final = "reclaim_focus"
 CONF_OPEN_REMOTE: Final = "open_remote_on_tap"
 DEFAULT_RECLAIM: Final = "home"
 DEFAULT_OPEN_REMOTE: Final = True
+CONF_AUTO_HOMEBREW: Final = "auto_update_homebrew"
+DEFAULT_AUTO_HOMEBREW: Final = False
+AUTO_HOMEBREW_AT: Final = (3, 30)  # local time for automatic Homebrew updates
+
+HOMEBREW_REFRESH: Final = timedelta(minutes=5)
+HOMEBREW_INSTALL_TIMEOUT: Final = timedelta(minutes=16)
 
 # The remote card, served by the integration (frontend/webos-bridge-remote.js).
 CARD_URL: Final = "/webos_bridge/webos-bridge-remote.js"

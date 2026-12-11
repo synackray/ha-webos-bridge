@@ -44,12 +44,14 @@
         "data": {
           "scan_interval": "Polling interval",
           "reclaim_focus": "Reclaim focus after waking",
-          "open_remote_on_tap": "Tapping the TV opens the remote"
+          "open_remote_on_tap": "Tapping the TV opens the remote",
+          "auto_update_homebrew": "Install Homebrew app updates automatically"
         },
         "data_description": {
           "scan_interval": "How often to refresh system stats. Power and app changes are pushed instantly regardless.",
           "reclaim_focus": "When the TV is turned on to open an app, some home screens (LG's, or a custom one such as Luma) reopen themselves a moment later. This decides whether the app is opened again when that happens.",
-          "open_remote_on_tap": "Opening the TV's details anywhere in Home Assistant shows a remote (arrows, OK, back, home, playback, volume, channels) instead. Its Details button still opens the usual dialog."
+          "open_remote_on_tap": "Opening the TV's details anywhere in Home Assistant shows a remote (arrows, OK, back, home, playback, volume, channels) instead. Its Details button still opens the usual dialog.",
+          "auto_update_homebrew": "Every night at 03:30, installs pending Homebrew app updates one at a time, unless the TV is being watched. Updates otherwise wait for you to press Install."
         }
       }
     }

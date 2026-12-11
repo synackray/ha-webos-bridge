@@ -32,6 +32,8 @@ from homeassistant.helpers.selector import (
 
 from .api import BridgeClient, BridgeError, PairingError
 from .const import (
+    CONF_AUTO_HOMEBREW,
+    DEFAULT_AUTO_HOMEBREW,
     CONF_OPEN_REMOTE,
     DEFAULT_OPEN_REMOTE,
     CONF_RECLAIM,
@@ -267,11 +269,13 @@ class WebOSBridgeOptionsFlow(OptionsFlow):
                     CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
                     CONF_RECLAIM: user_input[CONF_RECLAIM],
                     CONF_OPEN_REMOTE: user_input[CONF_OPEN_REMOTE],
+                    CONF_AUTO_HOMEBREW: user_input[CONF_AUTO_HOMEBREW],
                 }
             )
         current = self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         reclaim = self.config_entry.options.get(CONF_RECLAIM, DEFAULT_RECLAIM)
         open_remote = self.config_entry.options.get(CONF_OPEN_REMOTE, DEFAULT_OPEN_REMOTE)
+        auto_homebrew = self.config_entry.options.get(CONF_AUTO_HOMEBREW, DEFAULT_AUTO_HOMEBREW)
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -290,6 +294,7 @@ class WebOSBridgeOptionsFlow(OptionsFlow):
                         )
                     ),
                     vol.Required(CONF_OPEN_REMOTE, default=open_remote): BooleanSelector(),
+                    vol.Required(CONF_AUTO_HOMEBREW, default=auto_homebrew): BooleanSelector(),
                 }
             ),
         )
