@@ -21,6 +21,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import instance_id
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -31,6 +32,8 @@ from homeassistant.helpers.selector import (
 
 from .api import BridgeClient, BridgeError, PairingError
 from .const import (
+    CONF_OPEN_REMOTE,
+    DEFAULT_OPEN_REMOTE,
     CONF_RECLAIM,
     DEFAULT_RECLAIM,
     RECLAIM_MODES,
@@ -263,10 +266,12 @@ class WebOSBridgeOptionsFlow(OptionsFlow):
                 data={
                     CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
                     CONF_RECLAIM: user_input[CONF_RECLAIM],
+                    CONF_OPEN_REMOTE: user_input[CONF_OPEN_REMOTE],
                 }
             )
         current = self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         reclaim = self.config_entry.options.get(CONF_RECLAIM, DEFAULT_RECLAIM)
+        open_remote = self.config_entry.options.get(CONF_OPEN_REMOTE, DEFAULT_OPEN_REMOTE)
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -284,6 +289,7 @@ class WebOSBridgeOptionsFlow(OptionsFlow):
                             translation_key=CONF_RECLAIM,
                         )
                     ),
+                    vol.Required(CONF_OPEN_REMOTE, default=open_remote): BooleanSelector(),
                 }
             ),
         )

@@ -30,6 +30,21 @@ It does what HA's built-in **LG webOS TV** integration does (power, volume, inpu
 
 `<tv>` is your TV's name, for example `lg_oled77g36la`.
 
+### Remote card
+
+webOS Bridge comes with a remote you can use instead of the real one: arrows and OK, back, home, settings, rewind, play/pause, fast-forward, volume, mute, channel up and down, and power. It shows what's on and whether it's playing, and holding an arrow, volume or channel button keeps it going.
+
+**Tap the TV anywhere in Home Assistant and the remote pops up** in place of the usual details dialog. Its **Details** button still opens that dialog. If you'd rather keep the normal behaviour, turn off *Tapping the TV opens the remote* in the integration's options.
+
+You can also put it on a dashboard as a card. It's in the card picker as **webOS Bridge remote**, or in YAML:
+
+```yaml
+type: custom:webos-bridge-remote
+entity: remote.lg_oled77g36la_remote
+```
+
+The integration loads the card itself, so there's no dashboard resource to add, and it updates along with the integration.
+
 ### Remote buttons
 
 `remote.send_command` presses buttons on the TV, so you can build a remote card or navigate menus from a script:

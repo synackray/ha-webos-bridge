@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
@@ -37,6 +39,7 @@ from .const import (
     ATTR_TIMEOUT,
     ATTR_URI,
     ATTR_WAKE,
+    CARD_URL,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -114,8 +117,25 @@ def _resolve_entry(hass: HomeAssistant, call: ServiceCall) -> BridgeConfigEntry:
     )
 
 
+async def async_register_card(hass: HomeAssistant) -> None:
+    """Serve the remote card and load it on every dashboard (no resource to add)."""
+    path = Path(__file__).parent / "frontend" / "webos-bridge-remote.js"
+    version = json.loads((Path(__file__).parent / "manifest.json").read_text())["version"]
+    from homeassistant.components.http import StaticPathConfig  # noqa: PLC0415
+
+    await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(path), False)])
+    if "frontend" in hass.config.components:
+        from homeassistant.components.frontend import add_extra_js_url  # noqa: PLC0415
+
+        add_extra_js_url(hass, f"{CARD_URL}?v={version}")  # version busts browser caches on update
+    else:
+        _LOGGER.debug("frontend not loaded; remote card served at %s but not added to dashboards", CARD_URL)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register integration-wide actions."""
+    """Register integration-wide actions and the remote card."""
+    if getattr(hass, "http", None) is not None:
+        await async_register_card(hass)
 
     async def _luna_call(call: ServiceCall) -> ServiceResponse:
         entry = _resolve_entry(hass, call)

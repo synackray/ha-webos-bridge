@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import BridgeError
+from .const import CONF_OPEN_REMOTE, DEFAULT_OPEN_REMOTE
 from .coordinator import BridgeConfigEntry
 from .entity import BridgeEntity
 
@@ -65,6 +66,8 @@ class TVRemote(BridgeEntity, RemoteEntity):
         return {
             "buttons": list(BUTTONS),
             "allowed_on_tv": bool(self._entry.runtime_data.info.get("remote_paired")),
+            # Read by the remote card: open the remote when the TV is tapped.
+            "open_on_tap": self._entry.options.get(CONF_OPEN_REMOTE, DEFAULT_OPEN_REMOTE),
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:

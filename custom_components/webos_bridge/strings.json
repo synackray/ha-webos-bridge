@@ -43,11 +43,13 @@
       "init": {
         "data": {
           "scan_interval": "Polling interval",
-          "reclaim_focus": "Reclaim focus after waking"
+          "reclaim_focus": "Reclaim focus after waking",
+          "open_remote_on_tap": "Tapping the TV opens the remote"
         },
         "data_description": {
           "scan_interval": "How often to refresh system stats. Power and app changes are pushed instantly regardless.",
-          "reclaim_focus": "When the TV is turned on to open an app, some home screens (LG's, or a custom one such as Luma) reopen themselves a moment later. This decides whether the app is opened again when that happens."
+          "reclaim_focus": "When the TV is turned on to open an app, some home screens (LG's, or a custom one such as Luma) reopen themselves a moment later. This decides whether the app is opened again when that happens.",
+          "open_remote_on_tap": "Opening the TV's details anywhere in Home Assistant shows a remote (arrows, OK, back, home, playback, volume, channels) instead. Its Details button still opens the usual dialog."
         }
       }
     }
