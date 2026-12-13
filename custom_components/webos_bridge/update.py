@@ -15,9 +15,9 @@ from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.event import async_call_later
 
-from .const import AUTO_HOMEBREW_AT, CONF_AUTO_HOMEBREW, DEFAULT_AUTO_HOMEBREW
+from .const import AUTO_HOMEBREW_DELAY, AUTO_HOMEBREW_RETRY, CONF_AUTO_HOMEBREW, DEFAULT_AUTO_HOMEBREW
 from .coordinator import BridgeConfigEntry, BridgeCoordinator
 from .entity import ON_STATES, BridgeEntity
 
@@ -45,23 +45,76 @@ async def async_setup_entry(
         hass.async_create_task(coordinator.async_refresh_homebrew())
 
     if entry.options.get(CONF_AUTO_HOMEBREW, DEFAULT_AUTO_HOMEBREW):
-        hour, minute = AUTO_HOMEBREW_AT
+        AutoUpdater(hass, entry, coordinator)
 
-        async def nightly(_now: Any) -> None:
-            await async_auto_update(coordinator)
 
-        entry.async_on_unload(async_track_time_change(hass, nightly, hour=hour, minute=minute, second=0))
+class AutoUpdater:
+    """Installs waiting Homebrew updates while the TV is in standby.
+
+    The TV sits in Active Standby for a while after it's switched off before
+    it may drop into deep sleep (where it can't be reached), so updates go
+    in a couple of minutes after it's switched off, or when one turns up
+    while it's already in standby. Never while it's being watched. A failed
+    update is retried the next day, not in a loop.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry: BridgeConfigEntry, coordinator: BridgeCoordinator) -> None:
+        self.hass = hass
+        self.coordinator = coordinator
+        self._timer: Any = None
+        self._running = False
+        self._tried: dict[tuple[str, str], float] = {}  # (app, version) -> when
+        entry.async_on_unload(coordinator.async_add_listener(self._check))
+        entry.async_on_unload(self._cancel)
+
+    def _cancel(self) -> None:
+        if self._timer:
+            self._timer()
+            self._timer = None
+
+    def _pending(self) -> list[dict[str, Any]]:
+        now = self.hass.loop.time()
+        return [
+            a for a in self.coordinator.homebrew.get("apps") or []
+            if a.get("update_available")
+            and now - self._tried.get((a["id"], a.get("latest") or ""), -1e12) > AUTO_HOMEBREW_RETRY.total_seconds()
+        ]
+
+    def _in_standby(self) -> bool:
+        data = self.coordinator.data or {}
+        return bool(data.get("online")) and (data.get("power") or {}).get("state") == "Active Standby"
+
+    @callback
+    def _check(self) -> None:
+        if self._running or not self._in_standby() or not self._pending():
+            self._cancel()
+            return
+        if self._timer is None:
+            self._timer = async_call_later(self.hass, AUTO_HOMEBREW_DELAY.total_seconds(), self._run)
+
+    async def _run(self, _now: Any) -> None:
+        self._timer = None
+        if self._running or not self._in_standby():
+            return
+        self._running = True
+        try:
+            for app in self._pending():
+                self._tried[(app["id"], app.get("latest") or "")] = self.hass.loop.time()
+            await async_auto_update(self.coordinator)
+        finally:
+            self._running = False
 
 
 async def async_auto_update(coordinator: BridgeCoordinator) -> list[str]:
     """Install every pending Homebrew update, one at a time, unless someone is
     watching. Returns the apps updated."""
+    _LOGGER.info("Homebrew auto-update: the TV is in standby, installing waiting updates")
     data = coordinator.data or {}
     if not data.get("online"):
-        _LOGGER.info("Homebrew auto-update skipped: the TV isn't reachable")
+        _LOGGER.warning("Homebrew auto-update skipped: the TV isn't reachable")
         return []
     if (data.get("power") or {}).get("state") in ON_STATES:
-        _LOGGER.info("Homebrew auto-update skipped: the TV is in use")
+        _LOGGER.warning("Homebrew auto-update skipped: the TV is in use")
         return []
     await coordinator.async_refresh_homebrew(check=True)
     updated = []

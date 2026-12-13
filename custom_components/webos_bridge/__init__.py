@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
+from homeassistant.loader import async_get_integration
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -121,7 +121,7 @@ def _resolve_entry(hass: HomeAssistant, call: ServiceCall) -> BridgeConfigEntry:
 async def async_register_card(hass: HomeAssistant) -> None:
     """Serve the remote card and load it on every dashboard (no resource to add)."""
     path = Path(__file__).parent / "frontend" / "webos-bridge-remote.js"
-    version = json.loads((Path(__file__).parent / "manifest.json").read_text())["version"]
+    version = (await async_get_integration(hass, DOMAIN)).version  # cached by the loader, no file I/O
     from homeassistant.components.http import StaticPathConfig  # noqa: PLC0415
 
     await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(path), False)])

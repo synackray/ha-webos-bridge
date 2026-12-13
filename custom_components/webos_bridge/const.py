@@ -24,7 +24,10 @@ DEFAULT_RECLAIM: Final = "home"
 DEFAULT_OPEN_REMOTE: Final = True
 CONF_AUTO_HOMEBREW: Final = "auto_update_homebrew"
 DEFAULT_AUTO_HOMEBREW: Final = False
-AUTO_HOMEBREW_AT: Final = (3, 30)  # local time for automatic Homebrew updates
+# Automatic Homebrew updates: this long after the TV goes into standby (and
+# still in standby), a failed update is tried again after AUTO_HOMEBREW_RETRY.
+AUTO_HOMEBREW_DELAY: Final = timedelta(minutes=2)
+AUTO_HOMEBREW_RETRY: Final = timedelta(hours=20)
 
 HOMEBREW_REFRESH: Final = timedelta(minutes=5)
 HOMEBREW_INSTALL_TIMEOUT: Final = timedelta(minutes=16)

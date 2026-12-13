@@ -73,7 +73,7 @@ Each Homebrew app on the TV shows up as an update, under *Settings → Updates* 
 
 The TV checks the repository every six hours. Pressing *Check for updates* in Home Assistant asks it to check sooner. Installs go through the Homebrew Channel itself, which checks every download against the repository's SHA-256 before installing, and the app that's open on the TV is never replaced mid-use.
 
-To keep apps up to date without thinking about it, turn on *Install Homebrew app updates automatically* in the options. Every night at 03:30 it installs any waiting updates one at a time, but only if the TV isn't being watched. You can also call `update.install` from your own automations.
+To keep apps up to date without thinking about it, turn on *Install Homebrew app updates automatically* in the options. Waiting updates then install a couple of minutes after you switch the TV off, one at a time, while it's still in standby. They never install while it's being watched, and a failed update is tried again the next day. It doesn't use a fixed time because the TV can drop into deep sleep overnight, where it can't be reached. You can also call `update.install` from your own automations.
 
 This needs the TV service 1.5.0 or newer.
 
@@ -149,7 +149,7 @@ Under *Settings → Devices & services → webOS Bridge → Configure*:
 | Polling interval               | 15 s                  | How often stats refresh. Power and app changes are instant regardless |
 | Reclaim focus after waking     | From the home screen only | What happens when something takes over right after the TV wakes into an app |
 | Tapping the TV opens the remote | On                   | Opening the TV's details shows the remote instead (see *Remote card*) |
-| Install Homebrew app updates automatically | Off       | Installs waiting Homebrew updates at 03:30 when the TV isn't in use |
+| Install Homebrew app updates automatically | Off       | Installs waiting Homebrew updates shortly after the TV is switched off |
 
 Some home screens reopen themselves a moment after the TV wakes, which can push the app you asked for into the background. LG's own home screen does this, and so do custom home screens such as Luma. **From the home screen only** opens your app again in that case but leaves you alone if you pick another app yourself. **From any app** always opens it again, and **Off** never does.
 

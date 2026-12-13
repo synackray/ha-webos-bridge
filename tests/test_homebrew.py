@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -139,7 +141,7 @@ async def test_insecure_repositories_are_refused(hass: HomeAssistant, bridge) ->
     assert any("only https" in e for e in hb["errors"])
 
 
-async def test_overnight_auto_update_waits_for_standby(hass: HomeAssistant, bridge, repo) -> None:
+async def test_auto_update_never_installs_while_watched(hass: HomeAssistant, bridge, repo) -> None:
     bridge.stop()
     bridge.set_power("Active")                                           # someone's watching
     bridge.start()
@@ -152,3 +154,50 @@ async def test_overnight_auto_update_waits_for_standby(hass: HomeAssistant, brid
     assert await async_auto_update(coordinator) == [TWITCH]
     assert repo.installed_version(TWITCH) == "1.6.6"
     assert len(repo.installs()) == 1                                     # only the app with an update
+
+
+async def _enable_auto(hass: HomeAssistant, entry) -> None:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"scan_interval": 5, "reclaim_focus": "home", "open_remote_on_tap": True, "auto_update_homebrew": True},
+    )
+    await hass.async_block_till_done()
+
+
+async def test_auto_update_installs_after_the_tv_is_switched_off(hass: HomeAssistant, bridge, repo) -> None:
+    """Regression: a fixed 03:30 run found the TV in deep sleep every night.
+    Updates now go in shortly after it's switched off, while it's in standby."""
+    bridge.stop()
+    bridge.set_power("Active")
+    bridge.start()
+    with patch("custom_components.webos_bridge.update.AUTO_HOMEBREW_DELAY", timedelta(seconds=0.5)):
+        entry, coordinator = await _ready(hass, bridge, repo)
+        await _enable_auto(hass, entry)
+        coordinator = entry.runtime_data.coordinator                     # reloaded with the option
+        await coordinator.async_refresh_homebrew(check=True)
+        await asyncio.sleep(2)
+        assert repo.installs() == []                                     # being watched: nothing
+        bridge.set_power("Active Standby")                               # switched off
+        await _wait(lambda: repo.installed_version(TWITCH) == "1.6.6", timeout=20)
+    assert len(repo.installs()) == 1
+
+
+async def test_auto_update_tries_a_failing_update_once_a_day(hass: HomeAssistant, bridge, repo) -> None:
+    bridge.stop()
+    bridge.set_power("Active Standby")
+    bridge.start()
+    with patch("custom_components.webos_bridge.update.AUTO_HOMEBREW_DELAY", timedelta(seconds=0.5)):
+        _setup_repo(repo)
+        repo.publish(TWITCH, "1.6.6", "Twitch AdFree", bad_hash=True)
+        entry = await _pair(hass, bridge)
+        await _enable_auto(hass, entry)
+        coordinator = entry.runtime_data.coordinator
+        await coordinator.async_refresh_homebrew(check=True)
+        await _wait(lambda: len(repo.installs()) == 1, timeout=20)
+        for _ in range(4):                                               # more updates arrive: no retry loop
+            await coordinator.async_refresh_homebrew(check=True)
+            await coordinator.async_refresh()
+            await asyncio.sleep(1)
+    assert len(repo.installs()) == 1
+    assert repo.installed_version(TWITCH) == "1.3.1"
